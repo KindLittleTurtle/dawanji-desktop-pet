@@ -18,6 +18,10 @@ const testRoot = await mkdtemp(join(output, 'dawanji-product-'));
 const profile = join(testRoot, 'profile');
 const requests = [];
 const bodies = [];
+let holdSecondTurn = false;
+let pendingTurn = false;
+let turnCancelled = false;
+const bubbleText = '这么晚还没歇呀？跳跳用小碎步过来看一眼～';
 
 const model = createServer(async (request, response) => {
   let data = '';
@@ -29,15 +33,29 @@ const model = createServer(async (request, response) => {
   requests.push(context);
   bodies.push(body);
   let result = { text: '桌宠收到啦。', action: 'wave' };
+  if (context.event === 'double-click') result = {text:'咚咚两拍，跳跳落地啦！',action:null};
+  if (context.discussion) {
+    if (holdSecondTurn && context.discussion.index === 1) {
+      pendingTurn = true;
+      response.once('close', () => { turnCancelled = !response.writableEnded; });
+      return;
+    }
+    result.text = ['朵朵，今天想排哪支舞？','我想试试水波舞，跳跳能陪我练吗？','当然！我来数拍，你先转一圈。','那就说好啦，最后一起挥手！'][context.discussion.index];
+    result.action = ['think', 'jump', 'groove', 'wave'][context.discussion.index];
+  } else if (context.roster) {
+    result.action = context.speaker === '跳跳公主' ? 'spin' : 'laugh';
+  }
   const latestUserMessage = context.history?.split('\n').filter((line) => line.startsWith('用户：')).at(-1) || '';
   if (context.event === 'chat' && latestUserMessage.includes('生成测试文档')) {
     if (context.history.includes('工具执行结果')) result.text = '**已完成办公测试**';
     else result.tool = { name: 'create_note', arguments: { filename: '集成测试文档', format: 'md', content: '大湾鸡桌宠写入通过' } };
   } else if (context.event === 'chat') {
     result.text = '我记住啦';
+    result.action = null;
     result.memory = ['喜欢热可可'];
   }
-  response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ output_text: JSON.stringify(result) }));
+  const output_text = context.event === 'click' ? `{"text":"${bubbleText}","action":"` : JSON.stringify(result);
+  response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ output_text }));
 });
 
 async function listen(server) {
@@ -60,6 +78,11 @@ const sockets = [];
 let child;
 try {
   const apiPort = await listen(model);
+  await mkdir(profile);
+  await writeFile(join(profile, 'settings.json'), JSON.stringify({ pets: {
+    yunduo: { randomWalk: true, model: { enabled: false, customized: true, useShared: false,
+      model: 'legacy', baseUrl: 'http://127.0.0.1:1', maxOutputTokens: 1024, userName: '旧昵称' } },
+  }}));
   const reserve = createTcpServer();
   const debugPort = await listen(reserve);
   await new Promise((done) => reserve.close(done));
@@ -159,12 +182,47 @@ try {
   const panel = await view('index');
   const cloud = await view('pet', '云朵');
   const jump = await view('pet', '跳跳公主');
+  // Observe the actual canvas after drawImage, independently of the reply and IPC payload.
+  async function watchPaint(pet) {
+    await until(() => pet("document.getElementById('stage').dataset.action === 'idle'"), '上一次动作结束');
+    await pet(`(() => {
+      window.paintObserver?.disconnect();
+      const stage = document.getElementById('stage');
+      const frames = window.paintedFrames = new Map();
+      window.paintObserver = new MutationObserver(() => {
+        const action = stage.dataset.action;
+        if (!action || action === 'idle') return;
+        const pixels = stage.getContext('2d').getImageData(0, 0, stage.width, stage.height).data;
+        let hash = 0;
+        for (let i = 3; i < pixels.length; i += 4) {
+          if (pixels[i]) hash = Math.imul(hash ^ pixels[i], 16777619) ^ i;
+        }
+        if (!hash) return;
+        if (!frames.has(action)) frames.set(action, new Set());
+        frames.get(action).add(hash);
+      });
+      window.paintObserver.observe(stage, { attributes: true, attributeFilter: ['data-action'] });
+    })()`);
+  }
+  async function checkPaint(pet, label, actions) {
+    const counts = () => pet('Object.fromEntries(Array.from(window.paintedFrames, ([k,v]) => [k, v.size]))');
+    const frames = await until(async () => {
+      const values = await counts();
+      return actions.every(action => values[action] >= 2) && values;
+    }, label + ' 至少两帧不同的非空画面 ' + actions.join(', '));
+    await pet('window.paintObserver.disconnect()');
+    assert.deepEqual(Object.keys(frames), actions, label + ' 动作顺序及角色归属');
+    console.log('CDP', label, frames);
+  }
   await until(() => panel("document.querySelectorAll('.pet-card').length === 2"), '内置的两只角色');
   for (const pet of [cloud, jump]) await until(() => pet("document.querySelector('canvas')?.dataset.action === 'idle'"), '形象绘制');
   assert.match(await cloud("window.pets.init().then(x => x.pet.actions.idle.strip)"), /\/profile\/characters\/yunduo\//);
   assert.match(await jump("window.pets.init().then(x => x.pet.actions.idle.strip)"), /\/profile\/characters\/tiaotiao\//);
   assert.ok(JSON.parse(await readFile(join(profile, 'characters', 'yunduo', 'actions.json'), 'utf8')).actions.length === 16);
   assert.ok(JSON.parse(await readFile(join(profile, 'characters', 'tiaotiao', 'actions.json'), 'utf8')).actions.length === 24);
+  const jumpNotes = JSON.parse(await readFile(join(profile, 'characters', 'tiaotiao', 'persona.json'), 'utf8'));
+  assert.equal(jumpNotes.essentials.length, 31);
+  assert.equal(jumpNotes.topics.length, 27);
   assert.ok(await panel(`innerWidth <= 520 && innerHeight <= 580 &&
     !document.querySelector('#consolePage').hidden && document.querySelector('#chatPage').hidden &&
     document.querySelector('#roleCommands').getBoundingClientRect().bottom <= innerHeight &&
@@ -179,6 +237,9 @@ try {
   await delay(1100);
   const currentPosition = await jump('[screenX, screenY]');
   console.log('CDP 跳跳移动', initialPosition, currentPosition);
+  const walkBubble = await view('speech', '跳跳公主');
+  await until(() => walkBubble("Boolean(document.getElementById('speechText')?.textContent.trim())"), '走一走完成后弹出本地气泡');
+  await walkBubble.capture('移动气泡.png');
   await panel.click('#roleSwitches input[name=randomWalk]');
   await until(() => panel("window.pets.init().then(s => !s.pets.find(p => p.id === 'tiaotiao').randomWalk)"), '关闭随机移动');
   await panel.click('#roleSwitches input[name=randomWalk]');
@@ -204,6 +265,7 @@ try {
   console.log('CDP 离线群聊', replies);
   await panel.capture('离线双角色回复.png');
   await panel.click('#groupMembers input[aria-label="跳跳公主加入群聊"]');
+  assert.equal(await panel("document.getElementById('discuss').disabled"), true);
   await panel.type('#message', '云朵，下午想去哪儿玩？');
   const before = await chatState();
   assert.deepEqual(before.members, ['云朵']);
@@ -238,41 +300,43 @@ try {
   await panel.click('[name=supportsReasoning]');
   await panel.click('[name=webSearch]');
   await panel(`const fields = document.querySelector('#provider').elements;
-    fields.reasoningEffort.value='high'; fields.contextTokens.value='32K'; fields.maxOutputTokens.value='2K';
+    fields.reasoningEffort.value='high'; fields.contextTokens.value='1M'; fields.maxOutputTokens.value='1M';
     fields.maxOutputTokens.dispatchEvent(new Event('input',{bubbles:true}))`);
+  await panel.click('#modelActions [type=submit]');
+  await until(() => panel("document.querySelector('#settingsStatus').textContent.startsWith('最大输出范围')"), '无效配置显示可读上限');
+  await panel(`fields.maxOutputTokens.value='384k';
+    fields.maxOutputTokens.dispatchEvent(new Event('input',{bubbles:true}))`);
+  assert.match(await panel("document.querySelector('#budget').textContent"), /655,?360/);
+  await panel.click('#probeConnection');
+  await until(() => panel("document.querySelector('#settingsStatus').textContent.includes('连接成功')"), '大上下文连接探测');
   await panel.click('#probeSearch');
   await until(() => panel("document.querySelector('#settingsStatus').textContent.includes('接受搜索工具')"), '搜索探测');
   assert.equal(bodies.at(-1).tools[0].type, 'web_search');
   await panel.click('#modelActions [type=submit]');
   await until(() => panel("document.querySelector('#settingsStatus').textContent.includes('已保存')"), '保存默认模型');
+  assert.equal(await panel("fields.contextTokens.value"), '1M');
+  assert.equal(await panel("fields.maxOutputTokens.value"), '384K');
   await panel.capture('模型能力.png');
   await panel.click('#closeSettings');
   const savedModel = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).provider;
-  assert.equal(savedModel.contextTokens, 32768);
-  assert.equal(savedModel.maxOutputTokens, 2048);
+  assert.equal(savedModel.contextTokens, 1048576);
+  assert.equal(savedModel.maxOutputTokens, 393216);
   assert.equal(savedModel.reasoningEffort, 'high');
   assert.ok(savedModel.webSearch && savedModel.supportsImages);
   await panel.click('[data-tool=settings]');
-  const settings = await view('ai-settings', '云朵');
-  await until(() => settings("document.getElementById('useShared')?.checked"), '云朵跟随默认模型');
-  assert.equal(await settings("document.querySelector('#reasoningEffort').value"), 'high');
-  await settings.capture('角色模型.png');
-  await settings.click('#useShared');
-  await settings(`for (const [id, value] of Object.entries({userName:'小顾',contextTokens:'16K',maxOutputTokens:'1K',reasoningEffort:'medium'})) {
-    document.getElementById(id).value = value;
-  }`);
-  await settings.click('#supportsImages');
-  await settings.click('#supportsReasoning');
+  const settings = await view('settings', '云朵');
+  await until(() => settings("document.getElementById('userName')?.value === '旧昵称'"), '保留角色称呼');
+  assert.equal(await settings("document.querySelectorAll('#useShared,#enabled,#apiKey,#model,#reasoningEffort,#test,#contextTokens,#maxOutputTokens').length"), 0);
+  await settings("document.getElementById('userName').value='小顾'; document.getElementById('userName').dispatchEvent(new Event('input',{bubbles:true}))");
   await settings.click('#save');
-  await until(() => settings("document.querySelector('#status').textContent.includes('已保存')"), '独立模型保存');
-  const override = await settings('window.petApp.getAiSettings()');
-  assert.equal(override.useShared, false);
-  assert.equal(override.contextTokens, 16384);
-  assert.equal(override.maxOutputTokens, 1024);
-  assert.equal(override.reasoningEffort, 'medium');
-  assert.equal(override.webSearch, false);
-  assert.equal(override.supportsImages, true);
-  await settings.capture('角色独立配置.png');
+  await until(() => settings("document.querySelector('#status').textContent.includes('已保存')"), '保存角色称呼');
+  const role = await settings("window.petApp.saveRoleSettings({enabled:false,model:'ignored',maxOutputTokens:64})");
+  assert.equal(role.userName, '小顾');
+  assert.equal(role.model, undefined);
+  const disk = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
+  assert.equal(disk.legacyModels.yunduo.model, 'legacy');
+  assert.equal(disk.pets.yunduo.model.maxOutputTokens, undefined);
+  await settings.capture('角色设置.png');
   requests.length = 0;
   bodies.length = 0;
 
@@ -296,13 +360,21 @@ try {
   assert.match(requests[0].history, /来自用户明确选取的附件/);
   assert.ok(requests[0].activities.some(item => item.name === '跳跳公主' && ['run','tiptoe','sidestep'].includes(item.action)));
   assert.equal(await chat("Boolean(document.querySelector('#activities'))"), false);
-  assert.equal(bodies[0].max_output_tokens, 1024);
-  assert.equal(bodies[0].reasoning.effort, 'medium');
-  assert.equal(bodies[0].tools, undefined);
+  assert.equal(bodies[0].max_output_tokens, 393216);
+  assert.equal(bodies[0].reasoning.effort, 'high');
+  assert.equal(bodies[0].tools[0].type, 'web_search');
+  assert.match(bodies[0].instructions, /小顾/);
   await chat("window.petApp.sendChatMessage('夕阳红组合是谁？')");
   assert.match(bodies.at(-1).instructions, /发财和燃仔搭档/);
   await until(() => chat("Boolean(document.querySelector('#messages .assistant strong'))"), '办公回复 Markdown');
   await chat("window.petApp.sendChatMessage('我喜欢热可可')");
+  const singleBubble = await view('speech', '云朵');
+  await until(() => singleBubble("document.getElementById('speechText')?.textContent === '我记住啦'"), '单聊无动作也显示气泡');
+  const chatLength = await chat("window.petApp.getChatHistory().then(rows=>rows.length)");
+  await singleBubble.capture('单聊气泡.png');
+  await singleBubble("setTimeout(()=>document.getElementById('speech').click(), 30); true");
+  await until(async () => !(await targets()).some(t => t.url.includes('speech.html?role=yunduo')), '单聊气泡点击关闭');
+  assert.equal(await chat("window.petApp.getChatHistory().then(rows=>rows.length)"), chatLength);
   assert.equal(await settings("window.petApp.getPreferences().then(x=>x[0]?.text)"), '喜欢热可可');
 
   await panel("window.pets.openTool('tiaotiao','chat')");
@@ -319,13 +391,27 @@ try {
   const gallery = await view('gallery', '跳跳公主');
   await until(() => gallery("document.querySelectorAll('#gallery button').length === 24"), '动作画廊');
 
-  await panel("window.pets.demo('tiaotiao')");
+  await jump.click('#stage');
   const bubble = await view('speech', '跳跳公主');
-  await until(() => bubble("document.getElementById('speech')?.hidden === false && document.getElementById('speaker')?.textContent === '跳跳公主'"), '独立气泡显示角色名');
+  await until(() => bubble(`document.getElementById('speech')?.hidden === false && document.getElementById('speaker')?.textContent === '跳跳公主' && document.getElementById('speechText')?.textContent === ${JSON.stringify(bubbleText)}`), '独立气泡显示角色名及点击回复');
+  assert.equal(await bubble("document.getElementById('speechText').textContent"), bubbleText);
+  assert.match(requests.at(-1).gesture, /摸了摸你的头/);
   await bubble.capture('跳跳公主气泡.png');
   await until(() => jump("document.querySelector('canvas').dataset.action !== 'idle'"), '跳跳绘制主动动作');
   await bubble("setTimeout(() => document.getElementById('speech').click(), 0); true");
   await until(() => otherChat("window.petApp.getChatHistory().then(rows => rows.some(item=>item.source==='speech'))"), '点击气泡继续跳跳单聊');
+  assert.equal(await otherChat("window.petApp.getChatHistory().then(rows => rows.find(item=>item.source==='speech').text)"), bubbleText);
+  await otherChat("window.petApp.sendChatMessage('接着聊吧')");
+  assert.equal(bodies.at(-1).max_output_tokens, 393216);
+  assert.ok(requests.at(-1).history.includes(bubbleText));
+  await jump.click('#stage');
+  await jump.click('#stage');
+  await until(() => requests.at(-1).event === 'double-click', '双击独立发送起跳事件');
+  assert.match(requests.at(-1).gesture, /蹦起来/);
+  assert.equal(requests.at(-1).previous.text, bubbleText);
+  const hopBubble = await view('speech', '跳跳公主');
+  await until(() => hopBubble("document.getElementById('speechText')?.textContent.includes('咚咚两拍')"), '双击不复用模板');
+  await hopBubble.capture('双击气泡.png');
 
   await panel.focus();
   assert.equal(await cloud("Boolean(document.getElementById('peer'))"), false);
@@ -334,17 +420,25 @@ try {
   await panel.click('#openGroup');
   assert.equal(await panel("document.querySelectorAll('#groupMembers input:checked').length"), 2);
   await panel.type('#message', '一起说说 GF 组合吧');
+  await Promise.all([watchPaint(jump), watchPaint(cloud)]);
   await panel.click('#send');
   await until(() => panel("document.querySelectorAll('#messages .message').length === 3"), '群聊收到两条回复');
+  await Promise.all([checkPaint(jump, '普通群聊 跳跳', ['spin']), checkPaint(cloud, '普通群聊 云朵', ['laugh'])]);
+  await delay(520);
+  await Promise.all([jump.capture('群聊-跳跳半转身.png'), cloud.capture('群聊-云朵笑.png')]);
+  for (const name of ['跳跳公主','云朵']) {
+    const speech = await view('speech', name);
+    await until(() => speech("document.getElementById('speechText')?.textContent === '桌宠收到啦。' && document.querySelector('.speech-open')?.textContent.includes('回群聊')"), name + '群聊气泡');
+  }
   const rounds = bodies.filter((body, i) => requests[i].roster);
   assert.equal(rounds.length, 2);
   assert.ok(rounds.every(body => body.instructions.includes('GF 组合指功夫和贵妃')));
-  const inherited = rounds.find(body => body.reasoning?.effort === 'high');
-  const overridden = rounds.find(body => body.reasoning?.effort === 'medium');
-  assert.equal(inherited.tools[0].type, 'web_search');
-  assert.equal(inherited.max_output_tokens, 2048);
-  assert.equal(overridden.tools, undefined);
-  assert.equal(overridden.max_output_tokens, 1024);
+  for (const body of rounds) {
+    assert.equal(body.model, 'fixture');
+    assert.equal(body.reasoning.effort, 'high');
+    assert.equal(body.tools[0].type, 'web_search');
+    assert.equal(body.max_output_tokens, 393216);
+  }
   console.log('CDP 群聊模型参数', rounds.map(body => [body.max_output_tokens, body.reasoning.effort, body.tools?.[0].type]));
   await panel.capture('群聊.png');
   await panel.click('#openConsole');
@@ -380,6 +474,57 @@ try {
   assert.ok(await otherChat('window.petApp.getChatHistory().then(items => items.length > 0)'));
   assert.equal(await panel("document.querySelectorAll('#messages .message').length"), 3);
   console.log('CDP 已验证缩放、置顶、自发动作、隐藏、聊天窗口复用与单聊独立清空');
+  await panel.focus();
+  await panel.click('#openGroup');
+  await panel.click('#clear');
+  await until(() => panel("!document.querySelector('#messages .message')"), '清空后发起桌宠对聊');
+  await Promise.all([watchPaint(jump), watchPaint(cloud)]);
+  await panel.click('#discuss');
+  await until(() => panel("document.querySelectorAll('#messages .message.pet').length === 2"), '两位伙伴互相接话');
+  await panel.capture('对聊进行中.png');
+  await until(() => panel("document.querySelectorAll('#messages .message.pet').length === 4 && !document.querySelector('#discuss').classList.contains('running')"), '对聊两轮自动结束');
+  await Promise.all([checkPaint(jump, '桌宠对聊 跳跳', ['think','groove']), checkPaint(cloud, '桌宠对聊 云朵', ['jump','wave'])]);
+  await delay(420);
+  await Promise.all([jump.capture('对聊-跳跳节拍舞.png'), cloud.capture('对聊-云朵挥手.png')]);
+  const peerTurns = requests.filter(r => r.discussion);
+  assert.equal(peerTurns.length, 4);
+  assert.equal(peerTurns[0].messages.length, 0);
+  assert.deepEqual(peerTurns.map(r => r.speaker), ['跳跳公主','云朵','跳跳公主','云朵']);
+  assert.match(peerTurns[2].messages.at(-1).text, /水波舞/);
+  assert.ok(peerTurns.every(r => r.messages.every(m => m.role === 'pet')));
+  await panel.capture('桌宠对聊.png');
+  const jumpSpeech = await view('speech', '跳跳公主');
+  const cloudSpeech = await view('speech', '云朵');
+  await until(() => jumpSpeech("document.getElementById('speechText')?.textContent.includes('我来数拍')"), '跳跳同步最后一条对聊');
+  await until(() => cloudSpeech("document.getElementById('speechText')?.textContent.includes('一起挥手')"), '云朵同步最后一条对聊');
+  await jumpSpeech.capture('群聊气泡-跳跳.png');
+  await cloudSpeech.capture('群聊气泡-云朵.png');
+  await panel.click('#openConsole');
+  await cloudSpeech("setTimeout(()=>document.getElementById('speech').click(),30); true");
+  await until(() => panel("!document.querySelector('#chatPage').hidden"), '点击气泡回到原群聊');
+  assert.equal((await chatState()).messages.length, 4);
+  assert.equal(await chat("window.petApp.getChatHistory().then(items=>items.length)"), 0);
+  console.log('CDP 单聊无动作气泡、双角色群聊气泡、对聊更新与点击返回均通过');
+  await panel.type('#message','聊聊新舞步');
+  await panel.click('#discuss');
+  await until(() => panel("document.querySelectorAll('#messages .message.pet').length === 5"), '话题对聊开场');
+  assert.equal(requests.at(-1).messages.at(-1).text, '聊聊新舞步');
+  await panel.click('#discuss');
+  await delay(1400);
+  assert.equal(requests.filter(r => r.discussion).length, 5);
+  holdSecondTurn = true;
+  await panel.click('#discuss');
+  await until(() => panel("document.querySelectorAll('#messages .message.pet').length === 6"), '重新开始对聊');
+  await until(() => pendingTurn, '第二位角色正在等待模型');
+  await panel.type('#message','我也来');
+  await panel.click('#send');
+  await until(() => panel("document.querySelectorAll('#messages .message.pet').length === 8 && !document.getElementById('send').disabled"), '插话切回普通群聊');
+  await until(() => turnCancelled, '插话取消执行中的对聊请求');
+  assert.equal(requests.filter(r => r.discussion).length, 7);
+  assert.equal(requests.at(-1).messages.findLast(m => m.role === 'user').text, '我也来');
+  assert.equal(requests.at(-1).discussion, undefined);
+  console.log('CDP 对聊开场、伙伴上下文、轮数、停止与插话均通过');
+  await panel.click('#openConsole');
   const sample = join(profile, 'characters', 'sample');
   await mkdir(sample);
   const avatar = await jump("window.pets.init().then(x => x.pet.avatar)");
@@ -395,6 +540,15 @@ try {
   await panel("window.pets.openTool('sample','chat')");
   const sampleChat = await view('chat', '测试新角色');
   assert.equal((await sampleChat('window.petApp.getAiSettings()')).characterName, '测试新角色');
+  const beforeDisable = requests.length;
+  await panel("window.pets.init().then(s => window.pets.provider({...s.provider, enabled:false}))");
+  for (const target of [chat, otherChat, sampleChat]) {
+    assert.equal((await target('window.petApp.getAiSettings()')).supportsImages, false);
+    await target("window.petApp.sendChatMessage('离线测试')");
+  }
+  await panel("window.pets.send('离线群聊',['tiaotiao','yunduo','sample'])");
+  assert.equal(requests.length, beforeDisable, '全局关闭后所有形象均停止模型调用');
+  assert.deepEqual(settings.exceptions, [], '角色设置未捕获的运行时异常');
   assert.deepEqual(panel.exceptions, [], '控制台未捕获的运行时异常');
   console.log('OK: packaged assets, shared tool windows, attachment, office file, role isolation, memory, schedule, gallery, proactive signal, group AI, new data-only character');
 } finally {

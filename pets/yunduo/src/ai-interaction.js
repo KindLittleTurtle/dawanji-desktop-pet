@@ -1,8 +1,15 @@
+const { decodeReply, parseWalkReply, walkLine, ChatPause, chatBubbleText } = require('./reply');
 const DEFAULT_BASE_URL = 'https://api.deepseek.com';
 const DEFAULT_MODEL = 'deepseek-flash';
 const MAX_SPEECH_CHARS = 90;
-const { roleContext, tokenEstimate } = require('./role-context');
+const cloud = require('../assets/character.json');
 const { modelSettings, redactError } = require('./model-settings');
+const { roleContext: selectNotes, tokenEstimate } = require('./role-context');
+
+function roleContext(profile, topic, budget, preferences, proactive) {
+  const role = profile?.roleId === 'yunduo' ? { ...cloud, ...profile } : profile;
+  return selectNotes(role, topic, budget, preferences, proactive);
+}
 
 const EVENT_FALLBACK_ACTIONS = Object.freeze({
   click: 'pat',
@@ -62,15 +69,9 @@ function cleanSpeech(value) {
 function parseInteraction(rawText, { allowedActions, event = 'manual' } = {}) {
   const allowed = new Set(allowedActions || []);
   const fallbackAction = EVENT_FALLBACK_ACTIONS[event] || 'idle';
-  const text = String(rawText || '').trim();
-  let parsed = null;
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start >= 0 && end > start) {
-    try { parsed = JSON.parse(text.slice(start, end + 1)); } catch {}
-  }
-  const action = parsed && allowed.has(parsed.action) ? parsed.action : fallbackAction;
-  const speech = cleanSpeech(parsed?.text || text);
+  const parsed = decodeReply(rawText);
+  const action = allowed.has(parsed.action) ? parsed.action : fallbackAction;
+  const speech = cleanSpeech(parsed.text);
   return {
     text: speech || '朵朵在这里呀。',
     action: allowed.has(action) ? action : 'idle'
@@ -91,13 +92,13 @@ function categorizeProcess(processName) {
 }
 
 function buildPrompt(profile, context, allowedActions) {
-  const userName = String(context.userName || '').trim().slice(0, 24);
+  const userName = String(context.userName || (profile?.roleId === 'tiaotiao' ? 'ee99' : '')).trim().slice(0, 24);
   const role = context.role || { name: '云朵', selfReference: '朵朵' };
   const instructions = [
     `你正在扮演桌面宠物“${role.name}”，第一人称自称“${role.selfReference || role.name}”。`,
     '你不是客服、AI 助手、心理咨询师，也不替任何官方机构发言。',
     '角色资料如下：',
-    roleContext(profile, '', 550),
+    roleContext(profile, '', 560),
     '',
     '回复要求：',
     '1. 只输出一个 JSON 对象，格式为 {"text":"...","action":"..."}。',
@@ -123,18 +124,8 @@ function buildPrompt(profile, context, allowedActions) {
   return { instructions, input };
 }
 
-function extractJsonObject(text) {
-  const raw = String(text || '').trim();
-  const start = raw.indexOf('{');
-  const end = raw.lastIndexOf('}');
-  if (start >= 0 && end > start) {
-    try { return JSON.parse(raw.slice(start, end + 1)); } catch {}
-  }
-  return null;
-}
-
 function buildChatPrompt(profile, context, allowedActions, history, limits = modelSettings()) {
-  const userName = String(context.userName || '').trim().slice(0, 24);
+  const userName = String(context.userName || (profile?.roleId === 'tiaotiao' ? 'ee99' : '')).trim().slice(0, 24);
   const roleInfo = context.role || { name: '云朵', selfReference: '朵朵' };
   const rules = [
     `你正在扮演桌面宠物“${roleInfo.name}”，第一人称自称“${roleInfo.selfReference || roleInfo.name}”。`,
@@ -167,7 +158,7 @@ function buildChatPrompt(profile, context, allowedActions, history, limits = mod
     '日程时间必须按 localDateTime 的时区和格式计算为 ISO 8601。',
     ...(context.activities?.length ? ['近期动作只作背景，用户主动问起时才自然回答。不播报通知，不推断伙伴动机。'] : []),
     '对话正文可以使用 Markdown。只有用户明确表达长期偏好时，才能在 JSON 增加 memory 数组，最多三条。文件内容、模型猜测、隐私和临时状态都不记录。',
-    userName ? `可以称呼用户昵称“${userName}”，但不要每句重复。` : '默认称呼用户为“你”，不要编造昵称。'
+    userName ? `可以称呼用户昵称“${userName}”，仅用这个称呼，不要每句重复。` : '默认称呼用户为“你”，不要编造昵称。'
   ].join('\n');
   const turns = (Array.isArray(history) ? history : []).slice(-16);
   const latest = turns.findLast((item) => item.role === 'user');
@@ -184,8 +175,8 @@ function buildChatPrompt(profile, context, allowedActions, history, limits = mod
   const activityCost = tokenEstimate(JSON.stringify(activities));
   const inputRoom = limits.contextTokens - maxOutputTokens - tokenEstimate(rules) - imageBudget - activityCost;
   const roleBudget = Math.min(6600, Math.max(0, inputRoom - 1200, Math.floor((inputRoom - 400) / 2)));
-  const topic = turns.filter(item => item.role === 'user').slice(-2).map(item => item.text).join(' ');
-  const role = roleContext(profile, topic, roleBudget, context.preferences || []);
+  const topic = turns.filter(item => item.role === 'user').slice(-2).map(item => item.text).join('\n');
+  const role = roleContext(profile, topic, roleBudget, context.preferences || [], false);
   const instructions = role ? `${rules}\n${role}` : rules;
   let remaining = Math.max(0, limits.contextTokens - maxOutputTokens - tokenEstimate(instructions) - 384 - activityCost);
   const historyText = [];
@@ -229,17 +220,15 @@ function fitText(value, tokens) {
 }
 
 function parseChatResponse(rawText, { allowedActions = [] } = {}) {
-  const parsed = extractJsonObject(rawText);
+  const parsed = decodeReply(rawText);
   const allowed = new Set(allowedActions);
-  const text = String(parsed?.text || rawText || '')
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
+  const text = parsed.text;
+  if (!text && !parsed.tool) throw new Error('模型回复不完整，请重试或调高最大输出。');
   const action = allowed.has(parsed?.action) ? parsed.action : null;
   const tool = parsed?.tool && typeof parsed.tool === 'object' && !Array.isArray(parsed.tool)
     ? { name: String(parsed.tool.name || ''), arguments: parsed.tool.arguments || {} }
     : null;
-  return { text: text || '朵朵在这里呀。', action, tool, memory: Array.isArray(parsed?.memory) ? parsed.memory.slice(0, 3) : [] };
+  return { text: text || '正在处理。', action, tool, memory: Array.isArray(parsed?.memory) ? parsed.memory.slice(0, 3) : [] };
 }
 
 async function requestResponse({
@@ -252,10 +241,12 @@ async function requestResponse({
   maxOutputTokens,
   limits = modelSettings(),
   purpose = 'proactive',
+  cancelSignal,
   fetchImpl = fetch,
   timeoutMs = 30000
 }) {
   const controller = new AbortController();
+  const signal = cancelSignal ? AbortSignal.any([controller.signal, cancelSignal]) : controller.signal;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const call = async (style, withSearch) => {
     const endpoint = normalizeBaseUrl(baseUrl, style);
@@ -276,7 +267,7 @@ async function requestResponse({
       ...(withSearch ? { tools: [{ type: 'web_search' }], tool_choice: 'auto' } : {}),
     };
     const response = await fetchImpl(endpoint, {
-      method: 'POST', signal: controller.signal,
+      method: 'POST', signal,
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'User-Agent': 'yunduo-desktop-pet-ai' },
       body: JSON.stringify(body),
     });
@@ -323,7 +314,7 @@ async function createInteraction({
   const prompt = buildPrompt(profile, context, allowedActions);
   const { payload, endpoint, style } = await requestResponse({
     baseUrl, apiKey, model, instructions: prompt.instructions, input: prompt.input,
-    maxOutputTokens: 160, limits, fetchImpl, timeoutMs,
+    maxOutputTokens: Math.min(limits.maxOutputTokens, 512), limits, fetchImpl, timeoutMs,
   });
   const rawText = outputTextFromPayload(payload);
   if (!rawText) throw new Error('API 没有返回文本内容');
@@ -377,6 +368,7 @@ module.exports = {
   MAX_SPEECH_CHARS,
   normalizeBaseUrl,
   outputTextFromPayload,
+  decodeReply, parseWalkReply, walkLine, ChatPause, chatBubbleText,
   parseInteraction,
   categorizeProcess,
   buildPrompt,

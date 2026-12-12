@@ -9,7 +9,7 @@
 </head>
 <body class="app-shell">
   <header class="app-header">
-    <img src="tray.png" alt="" width="23" height="23">
+    <img src="tray.png" alt="" width="34" height="34">
     <h1>大湾鸡桌宠</h1>
   </header>
   <nav class="navigation" aria-label="主导航">
@@ -55,7 +55,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 10h18M8 15h3"/></svg>日程提醒
             </button>
             <button type="button" data-tool="settings">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0 1 14 0M19 2v6m-3-3h6"/></svg>AI 与角色
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0 1 14 0M19 2v6m-3-3h6"/></svg>角色设置
             </button>
             <button type="button" data-tool="scale">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v6h6m4-16h6v6M4 20l6-6m4-4 6-6"/></svg>显示大小
@@ -71,8 +71,15 @@
       </header>
       <div id="messages" role="log" aria-label="群聊消息"></div>
       <form id="composer" class="composer">
-        <textarea id="message" aria-label="发送群消息" placeholder="给选中的角色发消息…" maxlength="2000" rows="2" required></textarea>
-        <div class="composer-footer"><button id="send" class="primary" type="submit">发送</button></div>
+        <textarea id="message" aria-label="发送群消息" placeholder="发消息，或给它们一个话题…" maxlength="2000" rows="2" required></textarea>
+        <div class="composer-footer">
+          <button id="discuss" type="button">让它们聊</button>
+          <select id="rounds" aria-label="对聊轮数" title="每轮每位角色说一次">
+            <option value="1">1 轮</option><option value="2" selected>2 轮</option><option value="3">3 轮</option>
+          </select>
+          <span id="progress" class="muted" role="status"></span>
+          <button id="send" class="primary" type="submit">发送</button>
+        </div>
       </form>
     </section>
   </main>
@@ -92,8 +99,7 @@
         <label>模型 <input name="model"></label>
         <label>API Key <input name="apiKey" type="password" autocomplete="new-password"></label>
         <label>协议 <select name="apiStyle"><option value="auto">自动</option><option value="responses">Responses</option><option value="chat">Chat Completions</option></select></label>
-        <label class="inline"><input name="enabled" type="checkbox">启用默认 AI</label>
-        <label class="inline"><input name="proactive" type="checkbox">主动气泡</label>
+        <label class="inline"><input name="enabled" type="checkbox">启用 AI（所有角色）</label>
         <label class="inline"><input name="clearKey" type="checkbox">清除已保存的 Key</label>
       </form>
     </div>

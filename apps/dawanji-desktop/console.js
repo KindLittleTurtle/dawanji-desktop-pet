@@ -11,6 +11,9 @@ const messages = document.getElementById('messages');
 const composer = document.getElementById('composer');
 const input = document.getElementById('message');
 const send = document.getElementById('send');
+const discuss = document.getElementById('discuss');
+const rounds = document.getElementById('rounds');
+const progress = document.getElementById('progress');
 const clear = document.getElementById('clear');
 const dialog = document.getElementById('settingsDialog');
 const provider = document.getElementById('provider');
@@ -23,7 +26,8 @@ let detailsId;
 let messageSignature;
 
 function status(text) {
-  document.getElementById(dialog.open ? 'settingsStatus' : 'status').textContent = text;
+  document.getElementById(dialog.open ? 'settingsStatus' : 'status').textContent =
+    text.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
 }
 
 async function act(action) {
@@ -52,8 +56,10 @@ function avatarOf(name, url) {
 }
 
 function showPage(page) {
+  if (page !== chatPage && state?.discussion) act(window.pets.stopDiscussion);
   if (dialog.open) dialog.close();
   const chat = page === chatPage;
+  window.pets.groupPage(chat);
   consolePage.hidden = chat;
   chatPage.hidden = !chat;
   openConsole.setAttribute('aria-pressed', String(!chat));
@@ -67,6 +73,7 @@ function showPage(page) {
 
 openConsole.addEventListener('click', () => showPage(consolePage));
 openGroup.addEventListener('click', () => showPage(chatPage));
+window.pets.onShowGroup(() => showPage(chatPage));
 window.pets.onShowConsole(id => {
   if (cards.has(id)) {
     selected = id;
@@ -102,8 +109,20 @@ function createCard(pet) {
 function paintChat() {
   if (!state) return;
   const participants = Array.from(cards.values()).filter(({ member }) => member.checked);
-  send.disabled = state.busy || !participants.length;
-  send.textContent = state.busy ? '回复中…' : '发送';
+  const active = state.discussion;
+  const ready = participants.length >= 2 && participants.length <= 8;
+  send.disabled = (!active && state.busy) || !participants.length;
+  send.textContent = active ? '插话' : state.busy ? '回复中…' : '发送';
+  input.placeholder = active ? '发送消息即可结束对聊，加入话题…' : '发消息，或给它们一个话题…';
+  discuss.disabled = !active && (state.busy || !ready);
+  discuss.textContent = active ? '停止对聊' : '让它们聊';
+  discuss.classList.toggle('running', Boolean(active));
+  rounds.hidden = Boolean(active);
+  rounds.disabled = !ready || state.busy;
+  for (const { member } of cards.values()) member.disabled = Boolean(active);
+  progress.textContent = active ? `${active.index + 1}/${active.total} · ${active.name}`
+    : !ready ? '选 2–8 位角色' : state.provider.hasKey && state.provider.enabled ? '' : '离线演示';
+  discuss.title = active ? '停止后保留本次对话' : `每轮每位角色说一次，共 ${participants.length * Number(rounds.value)} 次回复`;
   if (state.messages.length) paintMessages();
   else {
     messageSignature = undefined;
@@ -116,7 +135,8 @@ function paintEmptyChat(participants) {
   if (participants.length) {
     const lineup = element('div', '', 'empty-avatars');
     lineup.append(...participants.slice(0, 4).map(({ name, avatar }) => avatarOf(name, avatar)));
-    welcome.append(lineup, element('p', '选中的角色会依次回复。'));
+    welcome.append(lineup, element('p', participants.length > 1
+      ? '输入话题，或直接点「让它们聊」。' : '选中的角色会回复你。'));
   } else welcome.append(element('p', '请在上方选择群聊成员。'));
   messages.replaceChildren(welcome);
 }
@@ -232,9 +252,13 @@ function refreshCapabilities() {
     if (!match) return 0;
     return Math.round(Number(match[1]) * ({ k: 1024, m: 1048576 }[match[2]?.toLowerCase()] || 1));
   };
-  const inputBudget = count(fields.contextTokens) - count(fields.maxOutputTokens);
-  document.getElementById('budget').textContent = inputBudget >= 2048
-    ? `角色、历史与附件可用约 ${inputBudget.toLocaleString()} tokens。` : '请为输入预留至少 2048 tokens。';
+  const context = count(fields.contextTokens);
+  const output = count(fields.maxOutputTokens);
+  const budget = document.getElementById('budget');
+  if (context < 4096 || context > 2_000_000) budget.textContent = '上下文范围为 4096 到 2,000,000 tokens。';
+  else if (output < 64 || output > context - 2048) budget.textContent =
+    `最大输出范围为 64 到 ${(context - 2048).toLocaleString()} tokens，需为输入预留至少 2048 tokens。`;
+  else budget.textContent = `角色、历史与附件可用约 ${(context - output).toLocaleString()} tokens。`;
 }
 
 provider.addEventListener('input', refreshCapabilities);
@@ -259,12 +283,16 @@ function fillSettings(config) {
   fields.baseUrl.value = config.baseUrl || '';
   fields.model.value = config.model || '';
   fields.apiStyle.value = config.apiStyle || 'auto';
-  for (const key of ['enabled', 'proactive', 'webSearch', 'supportsImages', 'supportsReasoning']) fields[key].checked = config[key];
-  for (const key of ['contextTokens', 'maxOutputTokens', 'reasoningEffort']) fields[key].value = config[key];
+  for (const key of ['enabled', 'webSearch', 'supportsImages', 'supportsReasoning']) fields[key].checked = config[key];
+  for (const key of ['contextTokens', 'maxOutputTokens']) {
+    const n = config[key];
+    fields[key].value = n % 1048576 === 0 ? `${n / 1048576}M` : n % 1024 === 0 ? `${n / 1024}K` : n;
+  }
+  fields.reasoningEffort.value = config.reasoningEffort;
   refreshCapabilities();
   document.getElementById('version').textContent = `v${state.version}`;
   fields.apiKey.placeholder = config.hasKey ? '已保存，留空保留' : '留空时使用离线演示';
-  document.getElementById('mode').textContent = config.hasKey && config.enabled ? '默认模型 · 供跟随程序设置的角色使用' : '离线演示 · 配置后可供多个角色共用';
+  document.getElementById('mode').textContent = config.hasKey && config.enabled ? '所有角色共用此接口和模型能力。' : '当前为离线演示。启用并配置接口后，所有角色共用同一模型。';
   system.elements.updateRepo.value = config.updateRepo || '';
   system.elements.mirror.value = config.mirror || 'auto';
   system.elements.login.checked = config.login === true;
@@ -301,17 +329,22 @@ provider.addEventListener('submit', async (event) => {
   status('已保存。');
 });
 
-composer.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  if (send.disabled) return;
+async function startChat(peer) {
+  if (peer ? discuss.disabled : send.disabled) return;
   const text = input.value.trim();
-  if (!text) return;
+  if (!text && !peer) return;
   const ids = Array.from(cards).filter(([, card]) => card.member.checked).map(([id]) => id);
   const draft = input.value;
   input.value = '';
   messages.scrollTop = messages.scrollHeight;
-  const result = await act(() => window.pets.send(text, ids));
+  const result = await act(() => peer ? window.pets.discuss(text, ids, Number(rounds.value)) : window.pets.send(text, ids));
   if (!result && !input.value) input.value = draft;
+}
+rounds.addEventListener('change', paintChat);
+discuss.addEventListener('click', () => state.discussion ? act(window.pets.stopDiscussion) : startChat(true));
+composer.addEventListener('submit', (event) => {
+  event.preventDefault();
+  startChat(false);
 });
 input.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {

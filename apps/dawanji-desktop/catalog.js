@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
+const { roleContext } = require('./ai-runtime');
 
 const bundled = path.join(__dirname, 'characters');
 const packagedContent = process.resourcesPath && path.join(process.resourcesPath, 'pet-content');
@@ -29,6 +30,29 @@ function characterFile(root, relative, isBundled) {
     ? inDirectory(workspace, relative.slice('@workspace/'.length)) : inDirectory(root, relative);
 }
 
+function jumpProfile() {
+  const root = path.join(workspace, 'pets/tiaotiao/assets');
+  const { essentials, topics } = json(path.join(root, 'character.json'));
+  const { proactiveBrief } = json(path.join(root, 'character-brief.json'));
+  return { essentials, topics, proactiveBrief };
+}
+
+function readProfile(data) {
+  const strings = values => Array.isArray(values) && values.every(value => typeof value === 'string');
+  if (!strings(data.essentials) || !Array.isArray(data.topics) ||
+      !data.topics.every(section => strings(section?.keys) && strings(section.notes)) ||
+      typeof data.proactiveBrief !== 'string' || !strings(data.extra || [])) {
+    throw new Error('请检查 persona.json 的核心设定、话题、气泡与补充条目');
+  }
+  const { essentials, topics, proactiveBrief } = data;
+  return { essentials, topics, proactiveBrief, persona: (data.extra || []).join('\n') };
+}
+
+function legacyJumpLines() {
+  const { sections } = json(path.join(workspace, 'pets/tiaotiao/assets/character-reference.json'));
+  return sections.flatMap(({ level, title, lines }) => ['#'.repeat(level) + ' ' + title, ...lines]);
+}
+
 function readCharacter(root, id, isBundled) {
   if (!ID.test(id)) throw new Error('角色目录名应使用小写字母、数字、连字符或下划线');
   const resolve = (relative) => characterFile(root, relative, isBundled);
@@ -36,24 +60,40 @@ function readCharacter(root, id, isBundled) {
   const name = String(config.name || '').trim().slice(0, 32);
   if (!name || config.version !== 1) throw new Error('character.json 需要角色名称和 version: 1');
   let persona = String(config.persona || '').trim();
+  let structured;
   if (typeof config.personaFile === 'string') {
     const file = resolve(config.personaFile);
     const stat = fs.statSync(file);
     if (!/\.(?:md|txt|json)$/i.test(file) || !stat.isFile() || stat.size > 256 * 1024) throw new Error('设定文件应是 256 KB 以内的文本');
     persona = fs.readFileSync(file, 'utf8').trim();
+    if (!isBundled && /\.json$/i.test(file)) {
+      const data = json(file);
+      if (id === 'tiaotiao' || (data?.topics && data?.essentials)) structured = readProfile(data);
+    }
   }
 
   if (!persona) throw new Error('请填写角色设定 persona，或提供 personaFile');
   const brief = String(config.brief || '').trim();
-  let additions = persona;
   const definition = path.join(bundled, id, 'character.json');
   const defaults = fs.existsSync(definition) ? json(definition) : {};
-  if (defaults.personaFile) {
-    const source = fs.readFileSync(characterFile(path.dirname(definition), defaults.personaFile, true), 'utf8');
-    const canonical = new Set(source.split(/\r?\n/).map(line => line.trim()));
-    additions = persona.split(/\r?\n/).filter(line => !canonical.has(line.trim())).join('\n');
+  const base = { roleId: id, ...(id === 'tiaotiao' ? jumpProfile() : {}) };
+  const profile = { ...base, brief, customBrief: brief !== defaults.brief, persona, ...structured };
+  const baseline = defaults.personaFile && roleContext(base, '', 6600, [], false);
+  if (structured) {
+    persona = roleContext(profile, '', 6600, [], false);
+  } else if (baseline) {
+    // Both the original Markdown/JSON packs and the new editable notes can have local additions.
+    const canonical = new Set(baseline.split('\n'));
+    if (!isBundled && persona !== baseline) {
+      const legacyFile = characterFile(path.dirname(definition), defaults.personaFile, true);
+      const legacy = fs.readFileSync(legacyFile, 'utf8');
+      for (const line of legacy.split(/\r?\n/)) canonical.add(line.trim());
+      if (id === 'tiaotiao') for (const line of legacyJumpLines()) canonical.add(line.trim());
+      for (const line of defaults.previousPersonaLines || []) canonical.add(line);
+    }
+    if (isBundled) persona = baseline;
+    profile.persona = persona.split(/\r?\n/).filter(line => !canonical.has(line.trim())).join('\n');
   }
-  const profile = { roleId: id, brief, persona: additions };
   const timing = config.animationTiming || defaults.animationTiming || {};
   const weights = config.autoWeights || defaults.autoWeights || {};
   const animations = config.animations || { manifest: 'actions.json' };
@@ -108,7 +148,7 @@ function readCharacter(root, id, isBundled) {
   const scale = Math.min(192 / cell.w, 208 / cell.h);
   return {
     id, name, width: Math.max(1, Math.round(cell.w * scale)), height: Math.max(1, Math.round(cell.h * scale)), cell,
-    selfReference: String(config.selfReference || name).slice(0, 32),
+    selfReference: String(config.selfReference || defaults.selfReference || name).slice(0, 32),
     persona, brief, profile,
     avatar: config.avatar ? imageUrl(config.avatar) : '',
     auto, actions,
@@ -120,8 +160,31 @@ function writeJson(filename, value) {
   fs.writeFileSync(filename, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
 }
 
+function migrateJumpProfile(directory) {
+  const root = path.join(directory, 'tiaotiao');
+  const configPath = path.join(root, 'character.json');
+  if (!fs.existsSync(configPath) || fs.existsSync(path.join(root, 'persona.json'))) return;
+  // Only upgrade the built-in Markdown layout. Keep the original for rollback.
+  if (fs.lstatSync(root).isSymbolicLink() || fs.lstatSync(configPath).isSymbolicLink()) return;
+  const config = json(configPath);
+  if (config.personaFile !== 'persona.md') return;
+  const { profile } = readCharacter(root, 'tiaotiao', false);
+  const temp = path.join(root, `.character-${process.pid}.tmp`);
+  const target = path.join(root, 'persona.json');
+  writeJson(target, { version: 1, ...jumpProfile(), extra: profile.persona.split(/\r?\n/).filter(Boolean) });
+  try {
+    writeJson(temp, { ...config, personaFile: 'persona.json' });
+    fs.renameSync(temp, configPath);
+  } catch (error) {
+    fs.rmSync(target, { force: true });
+    throw error;
+  }
+}
+
 function seedCharacterLibrary(userDirectory) {
   fs.mkdirSync(userDirectory, { recursive: true });
+  try { migrateJumpProfile(userDirectory); }
+  catch (error) { console.warn('保留原有跳跳设定', error.message); }
   const marker = path.join(userDirectory, '.builtins.json');
   let existing;
   try { existing = json(marker).seeded; } catch {}
@@ -149,11 +212,13 @@ function seedCharacterLibrary(userDirectory) {
           copied.set(url, target);
           return target;
         };
-        const { animations, ...profile } = config;
-        if (config.personaFile) {
-          const original = characterFile(source, config.personaFile, true);
-          profile.personaFile = `persona${path.extname(original)}`;
-          fs.copyFileSync(original, path.join(staging, profile.personaFile), fs.constants.COPYFILE_EXCL);
+        const { animations, previousPersonaLines, ...profile } = config;
+        if (id === 'tiaotiao') {
+          profile.personaFile = 'persona.json';
+          writeJson(path.join(staging, profile.personaFile), { version: 1, ...jumpProfile(), extra: [] });
+        } else if (config.personaFile) {
+          profile.personaFile = 'persona.md';
+          fs.writeFileSync(path.join(staging, profile.personaFile), `${pet.persona}\n`, { flag: 'wx' });
         }
         profile.avatar = copyAsset(pet.avatar);
         const actions = Object.entries(pet.actions).map(([id, { strip, ...clip }]) => ({ id, ...clip, asset: copyAsset(strip) }));

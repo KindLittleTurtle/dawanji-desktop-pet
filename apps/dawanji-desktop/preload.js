@@ -9,12 +9,16 @@ function listen(channel, callback) {
 contextBridge.exposeInMainWorld('pets', {
   init: () => ipcRenderer.invoke('dawanji:init'),
   onShowConsole: (callback) => listen('dawanji:show-console', callback),
+  onShowGroup: (callback) => listen('dawanji:show-group', callback),
+  groupPage: (active) => ipcRenderer.send('dawanji:group-page', active),
   onState: (callback) => listen('dawanji:state', callback),
   modify: (id, settings) => ipcRenderer.invoke('dawanji:pet', id, settings),
   play: (id, action) => ipcRenderer.invoke('dawanji:play', id, action),
   walk: (id) => ipcRenderer.invoke('dawanji:walk', id),
   demo: (id) => ipcRenderer.invoke('dawanji:demo-action', id),
   send: (text, group) => ipcRenderer.invoke('dawanji:send', text, group),
+  discuss: (text, ids, rounds) => ipcRenderer.invoke('dawanji:discuss', text, ids, rounds),
+  stopDiscussion: () => ipcRenderer.invoke('dawanji:stop-discussion'),
   clear: () => ipcRenderer.invoke('dawanji:clear'),
   probe: (values, search) => ipcRenderer.invoke('dawanji:probe', values, search),
   provider: (values) => ipcRenderer.invoke('dawanji:provider', values),
@@ -45,7 +49,8 @@ const tool = (name) => async (payload) => {
 };
 contextBridge.exposeInMainWorld('petApp', {
   getCharacterName: tool('character'),
-  getAiSettings: tool('get'), saveAiSettings: tool('save'), testAiConnection: tool('test'), testWebSearch: tool('search'),
+  getAiSettings: tool('get'), getRoleSettings: tool('get'), saveRoleSettings: tool('save'),
+  onPreferencesChanged: (callback) => listen('tool:preferences', callback),
   getPreferences: tool('preferences'), organizePreferences: tool('organize'), removePreference: tool('removePreference'),
   clearPreferences: tool('clearPreferences'), getChatHistory: tool('history'), sendChatMessage: tool('send'),
   clearChatHistory: tool('clear'), readChatFile: tool('file'), openChatOutput: tool('output'), openChatLink: tool('link'),

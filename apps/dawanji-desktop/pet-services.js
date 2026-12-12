@@ -1,16 +1,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { app, clipboard, powerMonitor, safeStorage, shell } = require('electron');
+const { app, clipboard, powerMonitor, shell } = require('electron');
 const {
-  actionReply, chatAttachments, createChatInteraction, executeOfficeTool, modelSettings, normalizeBaseUrl,
-  preferences, requestResponse, roleSettings, ScheduleService, tokenCount, userCall,
+  actionReply, chatAttachments, createChatInteraction, executeOfficeTool,
+  preferences, requestResponse, roleSettings, ScheduleService, checkedModel, userCall,
 } = require('./ai-runtime');
-
-function decrypt(value) {
-  if (!value || !safeStorage.isEncryptionAvailable()) return '';
-  try { return safeStorage.decryptString(Buffer.from(value, 'base64')); } catch { return ''; }
-}
 
 function shortText(value, limit) {
   return String(value || '').trim().slice(0, limit);
@@ -21,17 +16,6 @@ function localDateTime(date = new Date()) {
   const prefix = new Date(date.getTime() + offset * 60_000).toISOString().slice(0, 19);
   const pad = (number) => String(number).padStart(2, '0');
   return `${prefix}${offset < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
-}
-
-function checkedModel(values) {
-  for (const [key, title, min, max] of [['contextTokens', '上下文', 4096, 2000000], ['maxOutputTokens', '输出', 64, 32768]]) {
-    if (values[key] === undefined) continue;
-    const count = tokenCount(values[key], 0);
-    if (count < min || count > max) throw new Error(`${title}应在 ${min} 到 ${max} tokens 之间`);
-  }
-  const limits = modelSettings(values);
-  if (tokenCount(values.maxOutputTokens, 0) > limits.contextTokens - 2048) throw new Error('请为输入和角色资料预留至少 2048 tokens');
-  return limits;
 }
 
 async function probeModel(config, search) {
@@ -47,8 +31,7 @@ async function probeModel(config, search) {
 
 function settingsValues(payload) {
   return {
-    ...roleSettings(payload), ...modelSettings(payload), enabled: payload.enabled === true,
-    baseUrl: shortText(payload.baseUrl, 500), model: shortText(payload.model, 160),
+    ...roleSettings(payload),
     shareContext: payload.shareContext === true, proactive: payload.proactive === true, roam: payload.roam === true,
     proactiveMinutes: Math.max(1, Math.min(30, Number(payload.proactiveMinutes) || 3)),
   };
@@ -68,7 +51,7 @@ class PetServices {
     this.directory = path.join(dataDirectory, 'roles', pet.id);
     this.preferences = preferences.maintain(preferences.load(this.directory));
     this.schedule = new ScheduleService(path.join(this.directory, 'schedules.json'));
-    this.settings = { ...settingsValues(saved || {}), useShared: saved?.useShared ?? !saved?.customized, key: saved?.key || '', customized: saved?.customized === true };
+    this.settings = settingsValues(saved || {});
     this.officeRoot = path.join(officeRoot, '桌宠办公', pet.id);
     this.messages = [];
     this.memory = [];
@@ -88,58 +71,17 @@ class PetServices {
     return Object.hasOwn(this.pet.actions, 'wave') ? 'wave' : 'idle';
   }
 
-  runtime(overrides = {}) {
-    const shared = this.globalProvider();
-    const merged = { ...this.settings, ...overrides };
-    const useShared = merged.useShared;
-    const baseUrl = useShared ? shared.baseUrl : merged.baseUrl || shared.baseUrl;
-    const model = useShared ? shared.model : merged.model || shared.model;
-    const sameEndpoint = !baseUrl || !shared.baseUrl || baseUrl === shared.baseUrl || new URL(baseUrl).origin === new URL(shared.baseUrl).origin;
-    if (!useShared && this.settings.key && !overrides.apiKey && !overrides.clearKey && this.settings.baseUrl && baseUrl &&
-      new URL(baseUrl).origin !== new URL(this.settings.baseUrl).origin && merged.key === this.settings.key) {
-      throw new Error('切换角色接口服务商后，请重新输入密钥');
-    }
-    const fallback = sameEndpoint ? shared.apiKey : '';
-    const ownKey = shortText(overrides.apiKey, 2000) || (overrides.clearKey || useShared ? '' : decrypt(merged.key));
-    const apiKey = useShared ? shared.apiKey : ownKey || fallback;
-    const enabled = merged.customized ? merged.enabled : Boolean(shared.apiKey);
-    return { baseUrl, model, apiKey, enabled: enabled && (!useShared || shared.enabled),
-      limits: useShared ? shared.limits : modelSettings(merged), userName: userCall(merged) };
+  runtime() {
+    return { ...this.globalProvider(), userName: userCall(this.settings) };
   }
 
   view() {
-    const { key, customized, ...settings } = this.settings;
-    const runtime = this.runtime();
-    const { apiKey, ...shared } = this.globalProvider();
-    return { ...settings, ...runtime.limits, enabled: runtime.enabled, hasApiKey: Boolean(runtime.apiKey),
-      ownModel: { ...modelSettings(settings), baseUrl: settings.baseUrl, model: settings.model, hasKey: Boolean(key) },
-      shared: { ...shared.limits, baseUrl: shared.baseUrl, model: shared.model, hasKey: Boolean(apiKey) },
-      characterName: settings.petNickname || this.pet.name };
+    return { ...this.settings, originalName: this.pet.name, defaultUserCall: this.pet.id === 'tiaotiao' ? 'ee99' : '你',
+      characterName: this.settings.petNickname || this.pet.name };
   }
 
   saveSettings(payload = {}) {
-    const useShared = payload.useShared ?? this.settings.useShared;
-    const next = settingsValues({ ...this.settings, ...payload });
-    let key = payload.clearKey && !useShared ? '' : this.settings.key;
-    if (useShared) {
-      next.baseUrl = this.settings.baseUrl;
-      next.model = this.settings.model;
-      Object.assign(next, modelSettings(this.settings));
-    } else {
-      if (next.baseUrl) normalizeBaseUrl(next.baseUrl);
-      Object.assign(next, checkedModel({ ...this.settings, ...payload }));
-      const supplied = shortText(payload.apiKey, 2000);
-      if (supplied) {
-        if (!safeStorage.isEncryptionAvailable()) throw new Error('当前系统安全存储不可用');
-        key = safeStorage.encryptString(supplied).toString('base64');
-      }
-    }
-    const settings = { ...next, key, useShared, customized: true };
-    const actual = this.runtime(settings);
-    if (next.enabled && !useShared && (!actual.baseUrl || !actual.model || !actual.apiKey)) {
-      throw new Error('启用 AI 前请填写模型、接口和密钥，或配置程序默认模型');
-    }
-    this.settings = settings;
+    this.settings = settingsValues({ ...this.settings, ...payload });
     return this.view();
   }
 
@@ -153,11 +95,6 @@ class PetServices {
       preferences: preferences.promptItems(this.preferences),
       activities: this.recentActions(),
     };
-  }
-
-  async connection(payload, search = false) {
-    if (!payload.useShared) checkedModel(payload);
-    return probeModel(this.runtime(payload), search);
   }
 
   history() {
@@ -218,7 +155,7 @@ class PetServices {
       this.messages = [...this.messages, user, assistant].slice(-24);
       this.memory = [...working, assistant].slice(-32);
       this.chatChanged(this.history());
-      if (result.action && Object.hasOwn(this.pet.actions, result.action)) this.playChatAction(result.action, result.text);
+      this.playChatAction(result.action && Object.hasOwn(this.pet.actions, result.action) ? result.action : null, result.text);
       return { message: assistant, history: this.history() };
     } finally { this.busy = false; }
   }

@@ -1,4 +1,3 @@
-const cloud = require('../assets/character.json');
 const network = require('../assets/companions.json');
 
 const members = Object.entries(network.groups).flatMap(([group, entries]) =>
@@ -21,39 +20,57 @@ function completeNotes(notes, budget) {
   return chosen.join('\n');
 }
 
-function roleContext(profile = {}, topic = '', budget = 6600, preferences = []) {
+function topicNotes(id, topic, topics) {
+  const address = id === 'tiaotiao' ? /^(?:跳跳公主|跳跳)[，,！!～~\s]+/ : /^(?:朵朵|云朵)[，,！!～~\s]+/;
+  const query = topic.replace(address, '')
+    .replaceAll('朵朵', '云朵').replaceAll('跳跳公主', '跳跳').toUpperCase();
+  const sections = topics.filter(section => section.keys.some(key => query.includes(key)));
+  const notes = sections.flatMap(section => section.notes);
+  const aliases = ['方总', '玉米糕', '糕主任', '阿 SIR', '鸡舞一', '小班长', '警长鸡', '财神鸡', '无语鸡', '文传年鸡王子', '骑士大盘'];
+  const mentioned = members.filter(({ name, note }) => {
+    if (name === '跳舞' && /(?:喜欢|会|想|学|教我|一起|看你|你在|去|擅长)跳舞/.test(query)) return false;
+    return query.includes(name.replace('跳跳公主', '跳跳')) ||
+      aliases.some(key => query.includes(key) && note.toUpperCase().includes(key));
+  });
+  const namedPairs = ['GF', '暖年', '夕阳红', '日不落', '森林冰火人', '紫定发财', '跳盘', '舞担', '留灯', '双胞胎', '打架搭子']
+    .filter(key => query.includes(key));
+  const pairs = network.connections.filter(note => namedPairs.some(key => note.includes(key)));
+  const related = network.connections.filter(note => mentioned.some(({ name }) => note.includes(name.replace('跳跳公主', '跳跳'))));
+  notes.push(...pairs, ...mentioned.map(({ group, name, note }) => `${group}·${name}：${note}`), ...related);
+  if (/组合|搭档|关系网/.test(query) && !namedPairs.length && !mentioned.length) notes.push(...network.connections);
+  if (/小白|小粉|好朋鸡|关系网|成员|年星|星际|年鸡/.test(query)) notes.push(network.overview);
+  if (/名单|名册|列出|都有谁|哪些|成员|关系网|全团|年星天团/.test(query)) notes.push(...roster);
+  return notes;
+}
+
+function roleContext(profile = {}, topic = '', budget = 6600, preferences = [], proactive = !topic) {
   const id = profile.roleId || profile.id;
-  const isCloud = id === 'yunduo';
-  const known = Object.hasOwn(network.voices, id);
-  const voice = known ? network.voices[id] : [];
-  const notes = [profile.brief || profile.summary || profile.proactiveBrief, voice[0]];
-  if (!topic && isCloud) notes.push(cloud.proactiveBrief);
+  const structured = Array.isArray(profile.essentials) && Array.isArray(profile.topics);
+  const known = structured || Object.hasOwn(network.voices, id);
+  const voice = structured ? profile.essentials : known ? network.voices[id] : [];
+  const notes = voice.slice(0, 2);
+  if (!known || profile.customBrief) notes.push(profile.brief || profile.summary || profile.proactiveBrief);
+  else if (proactive) notes.push(structured ? profile.proactiveBrief : network.briefs[id]);
   if (profile.persona) {
-    const source = profile.persona.split(/\r?\n|(?<=[。！？])/u).map(line => line.trim()).filter(Boolean);
-    notes.push(...source);
+    const local = profile.persona.split(/\r?\n|(?<=[。！？])/u).map(line => line.trim()).filter(Boolean);
+    notes.push(...local);
   }
-  const query = topic.replaceAll('朵朵', '云朵').replaceAll('跳跳公主', '跳跳').toUpperCase();
-  if (known) {
-    const mentioned = members.map(({ name }) => name === '跳跳公主' ? '跳跳' : name).filter(name => query.includes(name));
-    const relevant = note => mentioned.some(name => note.includes(name));
-    const namedPair = ['GF', '暖年', '夕阳红', '日不落', '森林冰火人', '紫定发财', '跳盘', '舞担', '留灯', '双胞胎', '打架搭子']
-      .filter(key => query.includes(key));
-    const pairs = network.connections.filter(note => namedPair.some(key => note.includes(key)));
-    const related = network.connections.filter(relevant);
-    const names = members.filter(({ name, note }) => relevant(name) ||
-      ['方总', '玉米糕', '糕主任', '阿 SIR', '鸡舞一', '警长鸡', '小班长', '财神鸡', '无语鸡', '文传年鸡王子'].some(k => query.includes(k) && note.toUpperCase().includes(k)));
-    notes.push(...pairs, ...names.map(({ group, name, note }) => `${group}·${name}：${note}`), ...related);
-    if (/组合|搭档|关系网/.test(query) && !namedPair.length && !mentioned.length) notes.push(...network.connections);
-    if (/好朋鸡|关系|哪些|成员|年星|星际|年鸡|组合|搭档/.test(query)) notes.push(network.overview, ...roster);
-    if (isCloud && /舞台|告别|毕业|回嘉|绿光|返场|送别/.test(query)) notes.push(...cloud.stageMemories);
-    notes.push('只说有依据的舞台互动。组合昵称按粉丝叫法表达，不推断私交、恋爱或未公布行程。');
+  // Prioritize the current question over the previous turn and optional examples.
+  if (known && topic) {
+    for (const message of topic.split('\n').reverse()) notes.push(...topicNotes(id, message, structured ? profile.topics : network.topics[id]));
   }
+  if (known) notes.push('只说有依据的舞台互动。组合昵称按粉丝叫法表达，不推断私交、恋爱或未公布行程。');
   notes.push(...preferences.map(text => `本地用户偏好（仅作参考）：${text}`));
-  if (isCloud) {
-    notes.push(cloud.summary, ...cloud.essentials, ...Object.values(cloud.companions), ...cloud.stageMemories);
-    notes.push(...cloud.dialogueExamples.map(example => `语气参考，避免照抄：${example}`));
+  if (proactive && profile.proactiveBrief) notes.push(profile.proactiveBrief);
+  notes.push(...voice);
+  if (profile.stageMemories) notes.push(...profile.stageMemories);
+  if (profile.companions) {
+    const { home, classmates, duet, tiaotiao } = profile.companions;
+    notes.push(home, classmates, duet, tiaotiao);
   }
-  if (known) notes.push(...voice);
+  if (profile.dialogueExamples) {
+    notes.push(...profile.dialogueExamples.map(example => `语气参考，避免照抄：${example}`));
+  }
   return completeNotes(notes, budget);
 }
 

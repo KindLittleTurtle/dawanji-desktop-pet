@@ -15,4 +15,4 @@ body[data-below="true"] #speech::after { top: -7px; bottom: auto; border-width: 
 .speech-heading { display: flex; align-items: center; justify-content: space-between; gap: 9px; margin-bottom: 3px; font-size: 11px; }
 #speaker { color: #475560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .speech-open { color: #536879; white-space: nowrap; }
-#speechText { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+#speechText { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; text-wrap: balance; }

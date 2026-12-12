@@ -43,7 +43,8 @@ svg {
 .app-header, .navigation, .section-head, .chat-header, .dialog-header, .navigation button, .section-head button {
   display: flex; align-items: center; gap: 7px;
 }
-.app-header { padding: 0 16px; -webkit-app-region: drag; }
+.app-header { padding: 0 12px; gap: 3px; -webkit-app-region: drag; }
+.app-header img { flex: none; object-fit: contain; }
 .app-header h1 { font-size: 14px; font-weight: 600; letter-spacing: .3px; }
 .navigation { padding: 0 20px; gap: 26px; border-bottom: 1px solid var(--line); }
 .navigation button {
@@ -126,6 +127,10 @@ svg {
 .composer-footer { display: flex; justify-content: end; align-items: center; gap: 8px; padding: 6px 8px 8px 12px; }
 #status, #settingsStatus { color: #c6cfd8; font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
 #send { min-width: 66px; padding: 5px 11px; }
+#discuss, #rounds { padding: 5px 9px; font-size: 13px; }
+#rounds { color: var(--muted); }
+#progress { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#discuss.running { color: #ffd2b2; border-color: #815e4d; }
 
 dialog { margin: auto; top: 40px; width: min(480px, calc(100% - 38px)); max-height: calc(100% - 58px); padding: 0; border: 1px solid #494f58; border-radius: 12px; background: var(--sidebar); color: inherit; box-shadow: 0 24px 64px #0008; }
 dialog::backdrop { background: #0b0d11aa; }

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+  <title>角色设置</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <form id="role" autocomplete="off">
+    <section>
+      <h2>称呼</h2>
+      <div class="names">
+        <label>桌宠昵称<input id="petNickname" maxlength="24"></label>
+        <label>怎么称呼你<input id="userName" maxlength="24" placeholder="留空使用默认称呼"></label>
+        <label>默认称呼<select id="userGender"><option value="">你</option><option value="female">ee</option><option value="male">99</option></select></label>
+      </div>
+    </section>
+    <section>
+      <h2>桌面互动</h2>
+      <div class="row">
+        <label><input id="proactive" type="checkbox">空闲时主动说话</label>
+        <label class="interval">间隔<input id="proactiveMinutes" min="1" max="30" type="number" required>分钟</label>
+      </div>
+      <label><input id="roam" type="checkbox">由模型选择漫游方向</label>
+      <label><input id="shareContext" type="checkbox">向模型分享当前软件类别</label>
+      <p class="muted" id="actionHint" hidden>在控制台开启「自发动作」后，主动说话才会生效。</p>
+    </section>
+    <section>
+      <div class="row">
+        <h2>本地偏好</h2>
+        <div><button type="button" class="quiet" id="sortPreferences">整理</button><button type="button" class="quiet" id="clearPreferences">清空</button></div>
+      </div>
+      <ul id="preferences"></ul>
+    </section>
+  </form>
+  <footer><output id="status" role="status"></output><button id="save" class="primary" type="submit" form="role" disabled>保存</button></footer>
+  <script src="settings.js"></script>
+</body>
+</html>

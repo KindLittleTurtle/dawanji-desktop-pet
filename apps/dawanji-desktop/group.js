@@ -1,42 +1,87 @@
-const { requestResponse, outputTextFromPayload, modelSettings, roleContext, tokenEstimate, actionReply } = require('./ai-runtime');
+const { setTimeout: pause } = require('node:timers/promises');
+const { requestResponse, outputTextFromPayload, decodeReply, modelSettings, roleContext, tokenEstimate, actionReply } = require('./ai-runtime');
 
 function parseReply(text, pet) {
-  let parsed;
-  const raw = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-  try { parsed = JSON.parse(raw); } catch {}
-  const reply = typeof parsed?.text === 'string' ? parsed.text.trim() : raw;
-  const action = typeof parsed?.action === 'string' && Object.hasOwn(pet.actions, parsed.action) ? parsed.action : null;
-  if (!reply) throw new Error('模型返回了空消息');
-  return actionReply({ text: reply, action }, Object.keys(pet.actions));
+  const parsed = decodeReply(text);
+  const action = typeof parsed.action === 'string' && Object.hasOwn(pet.actions, parsed.action) ? parsed.action : null;
+  const reply = actionReply({ text: parsed.text, action }, Object.keys(pet.actions));
+  if (!reply.text) throw new Error('模型回复不完整，请重试或调高最大输出。');
+  return reply;
 }
 
-function demoReply(pet) {
+function demoReply(pet, context = {}) {
+  const turn = context.discussion;
+  if (turn) {
+    const lines = [
+      `${turn.next}，要不要一起排个小节目？`,
+      '好呀！开场你来数拍子，我转一圈怎么样？',
+      '一、二、三……等一下，你转得比我的拍子还快！',
+      '嘿嘿，那我这次慢一点，最后一起挥手吧。',
+      '挥手的时候再加一个小跳，能跟上吗？',
+      '当然啦！小跳之后咱们交换位置。',
+      '换好位置一起定格，像拍合照那样！',
+      '那我先练练笑容，你可别逗我笑场。',
+    ];
+    return { text: turn.index === turn.total - 1 ? '说好啦，谢幕的时候我们一起鞠个躬！' : lines[turn.index % lines.length],
+      action: pet.demo.action };
+  }
   return { text: pet.demo.text, action: pet.demo.action };
+}
+
+function touchContext(doubleClick, last, now = Date.now()) {
+  const event = doubleClick ? 'double-click' : 'click';
+  const recent = last && now - last.at < 45000;
+  return { event, gesture: doubleClick ? '用户轻轻连点了你两下，你刚刚蹦起来落地' : '用户刚刚轻轻摸了摸你的头',
+    count: recent && last.event === event ? last.count + 1 : 1,
+    previous: recent ? { gesture: last.event === 'click' ? '摸头' : '双击起跳', text: last.text } : undefined };
+}
+
+function touchFallback(id, doubleClick, previous) {
+  const lines = id === 'tiaotiao'
+    ? doubleClick ? ['落地！这拍踩准了吧？', '咚咚两拍，跳跳起飞～', '裙摆还在转呢！']
+      : ['嘘，头上的小花要歪啦。', '嘿嘿，再往左一点点～', '好舒服，公主再蹭一下。']
+    : id === 'yunduo'
+      ? doubleClick ? ['扑通，朵朵落地啦！', '刚刚差点碰到云呢。', '这一下，像跃出水面了～']
+        : ['嗯……朵朵往你手心靠靠。', '再轻轻挠一下嘛。', '头顶暖呼呼的～']
+      : doubleClick ? ['嘿，站稳啦！', '刚刚跳得够高吗？'] : ['唔，好舒服～', '再摸摸嘛。'];
+  const choices = lines.filter(text => text !== previous);
+  return choices[Math.floor(Math.random() * choices.length)];
 }
 
 async function modelReply(pet, context, config, purpose = 'group') {
   const limits = config.limits || modelSettings(config);
   const group = purpose === 'group';
+  const discussion = context.discussion;
+  const turns = context.messages || [];
+  const previous = turns.at(-1);
+  const partner = previous?.role === 'pet' && previous.name !== context.speaker;
   const rules = [
     `你是${pet.name}，自称${pet.selfReference || pet.name}。`,
-    group ? '只以你自己的身份加入群聊，不替用户或其他桌宠说话。动作资料只作内部背景，别主动复述记录或提到通知。只有用户直接问到相关动作时才自然作答，不猜测别人的想法。' : '你正在主动发一个简短气泡。写一两句轻柔的话，避免打断用户。',
+    discussion ? '现在是伙伴间对聊，直接和群里的伙伴说话，用户在旁听。用一两句自然口语，不加说话人前缀，不把问题抛给用户。'
+      : `自然需要称呼用户时用“${context.userName || (pet.id === 'tiaotiao' ? 'ee99' : '你')}”，无需每句称呼。`,
+    purpose === 'touch' ? `这是即时身体互动。${context.gesture}。用自己的口吻说一句当下的感受或俏皮回应，20 字以内。结合 count 和 previous 接住连续互动，别复读、报幕、泛泛打招呼或说收到。摸头或跳跃已经播放，action 只选自然的后续表情或 null。`
+      : group ? '只以你自己的身份加入群聊，不替用户或其他桌宠说话。动作资料只作内部背景，别主动复述记录或提到通知。只有用户直接问到相关动作时才自然作答，不猜测别人的想法。' : '你正在主动发一个简短气泡。写一两句轻柔的话，避免打断用户。',
+    discussion ? [
+      partner ? '接住最后一位伙伴刚说的具体内容，回应它的问题、接梗或给出不同想法，别重复原话。'
+        : '有用户话题就和伙伴聊这个话题，否则结合自己的兴趣主动找伙伴开个话题。',
+      discussion.index === discussion.total - 1 ? '这是最后一句，自然收尾，不再提问。' : '可以邀请 discussion.next 接话，别每句都点名。',
+    ].join('') : group && partner ? '也可以接上一位伙伴的话，再补充自己的看法，不要重复回答。' : '',
     `只输出 {"text":"你的回复","action":"动作 ID 或 null"}。动作 ID 只能选：${Object.keys(pet.actions).join('、')}。`,
   ].join('\n');
-  const maxOutputTokens = group ? limits.maxOutputTokens : Math.min(limits.maxOutputTokens, 100);
+  const maxOutputTokens = group ? limits.maxOutputTokens : Math.min(limits.maxOutputTokens, 512);
   const budget = limits.contextTokens - maxOutputTokens - tokenEstimate(rules) - 64;
-  const turns = context.messages || [];
-  const topic = turns.filter(item => item.role === 'user').slice(-2).map(item => item.text).join(' ');
-  const question = turns.findLast(item => item.role === 'user');
+  const topic = turns.filter(item => discussion || item.role === 'user').slice(-2).map(item => item.text).join('\n');
+  const question = discussion ? previous : turns.findLast(item => item.role === 'user');
   const reserve = question ? tokenEstimate(JSON.stringify({ ...context, activities: [], messages: [question] })) : 0;
   const roleBudget = Math.max(0, Math.min(group ? 3600 : 560, Math.floor(budget * 0.45), budget - reserve));
-  const role = roleContext(pet.profile || pet, topic, roleBudget);
+  const role = roleContext(pet.profile || pet, topic, roleBudget, [], !group);
   const instructions = `${rules}\n${role}`;
   const inputBudget = budget - tokenEstimate(role);
   const data = { ...context };
   if (group) {
     data.messages = [];
     data.activities = [...(context.activities || [])];
-    const lastUser = turns.findLastIndex(item => item.role === 'user');
+    const lastUser = discussion ? turns.length - 1 : turns.findLastIndex(item => item.role === 'user');
     if (lastUser >= 0) data.messages.push(turns[lastUser]);
     while (data.activities.length && tokenEstimate(JSON.stringify(data)) > inputBudget) data.activities.shift();
     for (let index = turns.length - 1; index >= 0; index--) {
@@ -57,19 +102,22 @@ async function modelReply(pet, context, config, purpose = 'group') {
 }
 
 class PetGroup {
-  constructor(catalog, { reply = demoReply, displayName = pet => pet.name, onChanged = () => {}, clock = Date.now } = {}) {
+  constructor(catalog, { reply = demoReply, displayName = pet => pet.name, onChanged = () => {}, clock = Date.now, turnDelay = 1200 } = {}) {
     this.catalog = catalog;
     this.displayName = displayName;
     this.reply = reply;
     this.onChanged = onChanged;
     this.clock = clock;
+    this.turnDelay = turnDelay;
+    this.discussion = null;
     this.messages = [];
     this.activities = [];
     this.busy = false;
   }
 
   snapshot() {
-    return { messages: this.messages.slice(), activities: this.activities.slice(), busy: this.busy };
+    return { messages: this.messages.slice(), activities: this.activities.slice(), busy: this.busy,
+      discussion: this.discussion?.progress || null };
   }
 
   publish() {
@@ -90,37 +138,74 @@ class PetGroup {
       && now - item.at <= 10 * 60_000).slice(-6);
   }
 
-  async send(raw, participants, onAction = () => {}) {
-    const text = String(raw || '').trim();
-    const ids = [...new Set(Array.isArray(participants) ? participants : [])].filter((id) => Object.hasOwn(this.catalog, id));
-    if (ids.length > 8) throw new Error('每轮最多选择 8 位角色。');
-    if (!text || text.length > 2000 || !ids.length) throw new Error('请选至少一只桌宠，输入 1–2000 字');
-    if (this.busy) throw new Error('请等本轮回复结束');
-    this.busy = true;
-    this.messages = [...this.messages, { role: 'user', name: '你', text }].slice(-40);
+  stopDiscussion() {
+    const current = this.discussion;
+    if (!current) return false;
+    this.discussion = null;
+    this.busy = false;
+    current.controller.abort();
     this.publish();
+    return true;
+  }
+
+  async send(raw, participants, onReply = () => {}, rounds = 0) {
+    const text = String(raw || '').trim();
+    const ids = [...new Set(Array.isArray(participants) ? participants : [])]
+      .filter(id => typeof id === 'string' && Object.hasOwn(this.catalog, id));
+    if (![0, 1, 2, 3].includes(rounds)) throw new Error('请选择 1 到 3 轮对聊');
+    if (ids.length > 8) throw new Error('每轮最多选择 8 位角色。');
+    if (rounds && ids.length < 2) throw new Error('请至少选择两位角色对聊');
+    if ((!text && !rounds) || text.length > 2000 || !ids.length) throw new Error('请选至少一只桌宠，输入 1–2000 字');
+    if (!rounds && this.discussion) this.stopDiscussion();
+    if (this.busy) throw new Error('请等本轮回复结束');
+    if (text) this.messages = [...this.messages, { role: 'user', name: '你', text }].slice(-40);
+    const previous = this.messages.findLast(message => message.role !== 'error');
+    if (rounds && previous?.petId === ids[0]) ids.push(ids.shift());
+    const total = ids.length * (rounds || 1);
+    const session = rounds ? { controller: new AbortController(), progress: null } : null;
+    const signal = session?.controller.signal;
+    this.discussion = session;
+    this.busy = true;
     try {
-      for (const id of ids) {
+      for (let index = 0; index < total; index++) {
+        if (session && index > 0 && this.turnDelay) {
+          try { await pause(this.turnDelay, undefined, { signal }); }
+          catch (error) { if (signal.aborted) break; throw error; }
+        }
+        if (signal?.aborted) break;
+        const id = ids[index % ids.length];
         const pet = this.catalog[id];
+        const name = this.displayName(pet);
+        const roster = ids.map(member => this.displayName(this.catalog[member]));
+        if (session) session.progress = { index, total, name };
+        this.publish();
         const activities = this.recentActions(id, ids);
         try {
           const result = await this.reply(pet, {
-            roster: ids.map((participant) => this.displayName(this.catalog[participant])),
+            roster, speaker: name,
+            ...(session ? { discussion: { index, total, next: roster[(index + 1) % ids.length] } } : {}),
             messages: this.messages.filter((message) => message.role !== 'error').slice(-12)
               .map(({ name, text: content, role }) => ({ name, role, text: content })),
             activities,
-          });
+          }, signal);
+          if (signal?.aborted) break;
           this.messages.push({ role: 'pet', petId: id, name: this.displayName(pet), text: result.text });
-          if (result.action && Object.hasOwn(pet.actions, result.action)) onAction(id, result.action);
+          onReply(id, result.action && Object.hasOwn(pet.actions, result.action) ? result.action : null, result.text);
         } catch (error) {
+          if (signal?.aborted) break;
           this.messages.push({ role: 'error', petId: id, name: this.displayName(pet), text: error.message || '回复失败' });
+          if (session) { this.messages = this.messages.slice(-40); break; }
         }
         this.messages = this.messages.slice(-40);
         this.publish();
       }
     } finally {
-      this.busy = false;
-      this.publish();
+      // A new user message may already own the chat after a cancellation.
+      if (!signal?.aborted) {
+        this.discussion = null;
+        this.busy = false;
+        this.publish();
+      }
     }
     return this.snapshot();
   }
@@ -133,4 +218,4 @@ class PetGroup {
   }
 }
 
-module.exports = { PetGroup, modelReply, parseReply, demoReply };
+module.exports = { PetGroup, modelReply, parseReply, demoReply, touchContext, touchFallback };

@@ -1,7 +1,8 @@
 {
   "version": 1,
   "name": "跳跳公主",
-  "personaFile": "@workspace/pets/tiaotiao/assets/character.md",
+  "selfReference": "跳跳",
+  "personaFile": "@workspace/pets/tiaotiao/assets/character.json",
   "brief": "跳跳公主活泼外放，爱蹦跳、爱舞台，愿意给好朋鸡留位置。主动气泡短一点，适合欢呼、挥手或俏皮地转个身。",
   "avatar": "@workspace/pets/tiaotiao/ui/assets/avatar.webp",
   "animations": {

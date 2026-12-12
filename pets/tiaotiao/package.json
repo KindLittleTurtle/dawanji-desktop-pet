@@ -1,0 +1,12 @@
+{
+  "name": "dawanji-assets",
+  "version": "1.1.0",
+  "private": true,
+  "scripts": {
+    "assets:build": "python tools/split_jump_assets.py && python scripts/build-icons.py"
+  },
+  "devDependencies": {
+    "electron": "37.10.3",
+    "electron-builder": "26.18.0"
+  }
+}

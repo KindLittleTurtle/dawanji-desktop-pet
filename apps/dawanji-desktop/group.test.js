@@ -34,7 +34,7 @@ test('a proactive action stays outside chat and is visible to the other characte
   assert.equal(calls[0].context.activities[0].action, 'spin');
   assert.deepEqual(calls[1].context.activities, []);
   assert.equal(calls[1].context.messages.at(-1).name, '云朵');
-  assert.deepEqual(actions, [['yunduo', 'wave'], ['tiaotiao', 'wave']]);
+  assert.deepEqual(actions, [['yunduo', 'wave', '云朵的回复'], ['tiaotiao', 'wave', '跳跳公主的回复']]);
   assert.equal(result.activities.length, 1);
 });
 
@@ -96,6 +96,32 @@ test('Dawanji downloads its own installer and rejects an invalid digest', async 
   await assert.rejects(downloadProgramUpdate({ result: { ...found, asset: { ...asset, digest: `sha256:${'0'.repeat(64)}` } }, root, mirror: 'direct', fetchImpl }), /校验失败/);
 });
 
+test('old default migrates to standalone repository, disabled and custom choices survive', () => {
+  const { migrateUpdateRepo } = require('./program-updater');
+  for (const old of [undefined, 'KindLittleTurtle/yunduo-desktop-pet']) assert.equal(migrateUpdateRepo(old), 'KindLittleTurtle/dawanji-desktop-pet');
+  for (const own of ['', 'fixture/custom']) assert.equal(migrateUpdateRepo(own), own);
+});
+
+test('touch replies describe a pat or hop, remember recent gestures, and vary without AI', async () => {
+  const { touchContext, touchFallback } = require('./group');
+  const last = { event:'click', count:1, text:'小花要歪了', at: 200 };
+  assert.equal(touchContext(false, last, 300).count, 2);
+  assert.equal(touchContext(true, last, 50000).previous, undefined);
+  for (const double of [false,true]) {
+    const ctx = touchContext(double, last, 400);
+    await modelReply(catalog.tiaotiao, ctx, {baseUrl:'http://localhost', fetchImpl:async (_, request) => {
+      const body = JSON.parse(request.body);
+      assert.match(body.instructions, double ? /蹦起来落地/ : /摸了摸你的头/);
+      assert.equal(JSON.parse(body.input).previous.text, last.text);
+      return Response.json({output_text:'{"text":"我站稳啦","action":null}'});
+    }}, 'touch');
+    for (const id of ['tiaotiao','yunduo','sample']) {
+      const line = touchFallback(id, double);
+      assert.notEqual(line, touchFallback(id, double, line));
+    }
+  }
+});
+
 test('shared GitHub repository keeps Dawanji releases separate from Yunduo', async () => {
   const repo = 'KindLittleTurtle/yunduo-desktop-pet';
   const asset = { name: 'DawanjiDesktop-1.0.0-win-arm64.exe', size: 1200 };
@@ -131,18 +157,175 @@ test('editable built-in role packs are initialized once without replacing custom
     assert.equal(Object.keys(role.actions).length, Object.keys(catalog[id].actions).length);
     assert.match(role.actions.idle.strip, /\/characters\//);
   }
+  for (const id of ['tiaotiao', 'yunduo']) {
+    const exported = await fs.readFile(path.join(library, id, id === 'tiaotiao' ? 'persona.json' : 'persona.md'), 'utf8');
+    assert.equal(first.catalog[id].persona, catalog[id].persona);
+    assert.doesNotMatch(exported, /审核稿|资料来源|待确认的公开信息/);
+    assert.equal(first.catalog[id].profile.persona, '');
+  }
+  const jump = path.join(library, 'tiaotiao');
+  const configPath = path.join(jump, 'character.json');
+  const jumpConfig = JSON.parse(await fs.readFile(configPath, 'utf8'));
+  const jsonPath = path.join(jump, 'persona.json');
+  const notes = JSON.parse(await fs.readFile(jsonPath, 'utf8'));
+  assert.equal(notes.essentials.length, 31);
+  assert.equal(notes.topics.length, 27);
+  notes.essentials[0] = '跳跳喜欢练习新舞步。';
+  await fs.writeFile(jsonPath, JSON.stringify(notes));
+  seedCharacterLibrary(library);
+  assert.match(discoverCharacters(library).catalog.tiaotiao.persona, /^跳跳喜欢练习新舞步。/);
+  await fs.unlink(jsonPath);
+  const reference = require('../../pets/tiaotiao/assets/character-reference.json');
+  const legacyText = reference.sections.flatMap(s => ['#'.repeat(s.level) + ' ' + s.title, ...s.lines]).join('\r\n');
+  const oldPersona = legacyText + '\r\n跳跳喜欢吃冰沙。';
+  await fs.writeFile(path.join(jump, 'persona.md'), oldPersona);
+  await fs.writeFile(configPath, JSON.stringify({ ...jumpConfig, personaFile: 'persona.md' }));
+  seedCharacterLibrary(library);
+  assert.equal(await fs.readFile(path.join(jump, 'persona.md'), 'utf8'), oldPersona);
+  assert.deepEqual(JSON.parse(await fs.readFile(jsonPath, 'utf8')).extra, ['跳跳喜欢吃冰沙。']);
+  assert.equal(discoverCharacters(library).catalog.tiaotiao.profile.persona, '跳跳喜欢吃冰沙。');
   const config = path.join(library, 'yunduo', 'character.json');
   const data = JSON.parse(await fs.readFile(config, 'utf8'));
+  assert.equal(data.previousPersonaLines, undefined);
+  const legacy = require('./characters/yunduo/character.json').previousPersonaLines;
+  await fs.writeFile(path.join(library, 'yunduo', data.personaFile), [...legacy, '朵朵喜欢薄荷雪糕。'].join('\n'));
   await fs.writeFile(config, JSON.stringify({ ...data, name: '改过的云朵' }));
   await fs.rename(path.join(library, 'tiaotiao'), path.join(library, '.moved-tiaotiao'));
   seedCharacterLibrary(library);
   const second = discoverCharacters(library);
   assert.equal(second.catalog.yunduo.name, '改过的云朵');
+  assert.equal(second.catalog.yunduo.profile.persona, '朵朵喜欢薄荷雪糕。');
   assert.equal(second.catalog.tiaotiao, undefined);
 });
 
 const { chooseWalk } = require('./walk');
-const { buildChatPrompt, modelSettings, tokenEstimate } = require('./ai-runtime');
+const { parseWalkReply, walkLine } = require('./ai-runtime');
+
+test('walk speech keeps case, accepts older direction replies and never displays malformed data', () => {
+  const plan = parseWalkReply('```json\n{"move":"LEFT","action":"TIPTOE","distance":50,"say":"Hi 99！"}\n```');
+  assert.equal(plan.move, 'left');
+  assert.equal(plan.action, 'tiptoe');
+  assert.equal(walkLine('tiaotiao', plan.say), 'Hi 99！');
+  assert.equal(parseWalkReply('stay').move, 'stay');
+  assert.equal(parseWalkReply('right').move, 'right');
+  for (const raw of ['{"move":"left","say":"', '{"move":"left","say":{}}', 'left', '']) {
+    const first = walkLine('yunduo', parseWalkReply(raw).say);
+    assert.ok(first && !first.includes('{'));
+    assert.notEqual(walkLine('yunduo', '', first), first);
+  }
+});
+
+test('partners open a conversation, listen to each other and take a bounded number of turns', async () => {
+  const contexts = [];
+  const group = new PetGroup(catalog, { turnDelay: 0, reply(pet, context) {
+    contexts.push(context);
+    return { text: pet.name + contexts.length };
+  } });
+  const ids = ['tiaotiao', 'yunduo'];
+  await assert.rejects(group.send('', ['tiaotiao'], undefined, 2), /两位/);
+  await assert.rejects(group.send('', ids, undefined, 4), /轮/);
+  const result = await group.send('', ids, undefined, 2);
+  assert.deepEqual(result.messages.map(m => m.petId), [...ids, ...ids]);
+  assert.deepEqual(contexts[0].messages, []);
+  assert.equal(contexts[0].discussion.next, '云朵');
+  assert.equal(contexts[2].messages.at(-1).text, '云朵2');
+  assert.equal(result.discussion, null);
+  assert.equal(result.busy, false);
+  await group.send('聊聊演出', ids, undefined, 1);
+  assert.equal(contexts[4].messages.at(-1).text, '聊聊演出');
+});
+
+test('focused chat, recent messages and expired in-flight replies suppress automatic speech', () => {
+  const { ChatPause, chatBubbleText } = require('./ai-runtime');
+  let now = 1, focused = false;
+  const pause = new ChatPause(() => focused, () => now);
+  const before = pause.generation;
+  assert.equal(pause.blocked(), false);
+  pause.enter();
+  focused = true;
+  assert.equal(pause.blocked(), true);
+  pause.message();
+  focused = false;
+  now += 59999;
+  assert.equal(pause.blocked(), true);
+  now++;
+  assert.equal(pause.blocked(), false);
+  assert.equal(pause.blocked(before), true);
+  assert.equal(chatBubbleText('**你好**\n[继续](https://example.com)'), '你好 继续');
+});
+
+test('discussion skips null and unsupported actions without dropping speech', async () => {
+  const actions = [];
+  const group = new PetGroup(catalog, { turnDelay: 0, reply(pet, { discussion }) {
+    return { text: pet.name, action: ['spin', 'spin', null, 'wave'][discussion.index] };
+  } });
+  await group.send('', ['tiaotiao', 'yunduo'], (...args) => actions.push(args), 2);
+  assert.deepEqual(actions, [['tiaotiao', 'spin', '跳跳公主'], ['yunduo', null, '云朵'],
+    ['tiaotiao', null, '跳跳公主'], ['yunduo', 'wave', '云朵']]);
+  assert.equal(group.messages.filter(message => message.role === 'pet').length, 4);
+});
+
+test('stopping and interjecting both discard late model responses and actions', async () => {
+  const actions = [];
+  const record = (...args) => actions.push(args);
+  let late, signal;
+  const group = new PetGroup(catalog, { turnDelay: 0, reply(pet, context, token) {
+    if (!context.discussion) return { text: '听你说' };
+    signal = token;
+    return new Promise(resolve => { late = resolve; });
+  } });
+  const ids = ['tiaotiao', 'yunduo'];
+  const first = group.send('', ids, record, 2);
+  assert.equal(group.stopDiscussion(), true);
+  assert.equal(signal.aborted, true);
+  late({ text: '取消', action: 'wave' });
+  await first;
+  assert.deepEqual(group.messages, []);
+  const next = group.send('', ids, record, 2);
+  await group.send('等等', ids);
+  assert.equal(signal.aborted, true);
+  late({ text: '过期', action: 'jump' });
+  await next;
+  assert.deepEqual(actions, []);
+  assert.deepEqual(group.messages.map(m => m.text), ['等等', '听你说', '听你说']);
+});
+
+test('a partner request keeps the latest pet line even under tight context and does not leak old private notes', async () => {
+  await modelReply(catalog.yunduo, {
+    speaker: '云朵', roster: ['跳跳公主','云朵'], discussion: { index: 3, total: 4, next: '跳跳公主' },
+    messages: [{ role: 'user', text: '旧话题'.repeat(1500) }, { role: 'pet', name: '跳跳公主', text: '想吃哪种雪糕？' }],
+  }, { baseUrl: 'http://localhost', limits: modelSettings({ contextTokens: 4096, maxOutputTokens: 2048 }),
+    fetchImpl: async (_, req) => {
+      const body = JSON.parse(req.body);
+      assert.match(body.instructions, /最后一句/);
+      assert.equal(JSON.parse(body.input).messages.at(-1).text, '想吃哪种雪糕？');
+      assert.ok(tokenEstimate(body.instructions + body.input) <= 2048);
+      return Response.json({ output_text: '{"text":"草莓味。"}' });
+    },
+  });
+});
+const { buildChatPrompt, modelSettings, checkedModel, tokenEstimate } = require('./ai-runtime');
+
+test('output follows the context budget and reserves input space', () => {
+  const limits = checkedModel({ contextTokens: '1M', maxOutputTokens: '384k' });
+  assert.equal(limits.maxOutputTokens, 393216);
+  assert.equal(limits.contextTokens - limits.maxOutputTokens, 655360);
+  assert.deepEqual(modelSettings(limits), limits);
+  assert.equal(checkedModel({ contextTokens: '4K', maxOutputTokens: '2K' }).maxOutputTokens, 2048);
+  for (const maxOutputTokens of [63, 'invalid', 2049, '4K']) {
+    assert.throws(() => checkedModel({ contextTokens: '4K', maxOutputTokens }), /预留/);
+  }
+  assert.throws(() => checkedModel({ contextTokens: '3M' }), /上下文/);
+});
+
+test('a cut-off reply can only contribute complete speech', () => {
+  const text = '说声“晚安”，还有 "good night"。';
+  const broken = `{"text":${JSON.stringify(text)},"action":"`;
+  assert.deepEqual(parseReply(broken, catalog.tiaotiao), { text, action: null });
+  assert.equal(parseReply('```json\n' + broken, catalog.yunduo).text, text);
+  assert.throws(() => parseReply('{"text":"没说完', catalog.tiaotiao), /不完整/);
+  assert.throws(() => parseReply('{"action":"wave"}', catalog.tiaotiao), /不完整/);
+});
 
 test('walk stays inside the current screen, follows an allowed action, and changes direction', () => {
   const area = { x: -1600, y: -50, width: 1600, height: 900 };
@@ -191,6 +374,7 @@ test('group uses the model budget, selected effort, search permissions and the c
   assert.equal(JSON.parse(body.input).messages.at(-2).text, question);
   assert.ok(tokenEstimate(body.input + body.instructions) + body.max_output_tokens <= 8192);
   await modelReply(catalog.tiaotiao, { event: 'idle' }, config, 'proactive');
+  assert.equal(requests[1].max_output_tokens, 512);
   assert.equal(requests[1].tools, undefined);
   assert.equal(requests[1].reasoning, undefined);
 });
@@ -208,4 +392,66 @@ test('group and activity use the role nickname without modifying its identity', 
   assert.equal(round.messages.at(-1).name, '小云');
   assert.equal(round.activities[0].name, '小云');
   assert.equal(catalog.yunduo.name, '云朵');
+});
+
+test('approved stage history, audience rapport and distinct voices survive everyday chat', () => {
+  const chat = (pet, text, userName = '') => buildChatPrompt(pet.profile, { role: pet, userName }, Object.keys(pet.actions),
+    [{ role: 'user', text }]).instructions;
+  const jump = chat(catalog.tiaotiao, '今天过得怎么样？');
+  for (const key of ['自称“跳跳”', '哦买噶使', '奥体', '水泥地', '云幕剧场', '君超中心', '合影', '饭撒', '大盘', '互相拆台', 'ee99']) {
+    assert.ok(jump.includes(key), key);
+  }
+  assert.doesNotMatch(jump, /自称“跳跳公主”|审核稿|资料来源|用户确认|白纱裙/);
+  assert.match(chat(catalog.tiaotiao, '你认得我吗？', '小顾'), /称呼用户昵称“小顾”/);
+  const cloud = chat(catalog.yunduo, '今天过得怎么样？');
+  assert.match(cloud, /自称“朵朵”/);
+  assert.match(cloud, /T 台/);
+  assert.match(cloud, /雪糕/);
+  assert.match(cloud, /白纱裙/);
+  assert.doesNotMatch(cloud, /哦买噶使|公主的小得意|最亲近的好朋鸡/);
+});
+
+test('4K requests select complete role-specific facts before general rosters', async () => {
+  const limits = modelSettings({ contextTokens: 4096, maxOutputTokens: 1000 });
+  for (const [pet, question, expected] of [
+    [catalog.tiaotiao, '跳跳，你和大盘关系怎么样？', /互相拆台/],
+    [catalog.tiaotiao, '上次你的直拍我拍糊了', /收住的时候我多停一拍/],
+    [catalog.tiaotiao, '怎么把大盘的灯灭了？', /灯是跳跳灭的/],
+    [catalog.tiaotiao, '我想安静一会儿，陪我', /把小碎步也收起来/],
+    [catalog.tiaotiao, '和街舞老师排齐舞时呢？', /你数一次，我跟你走/],
+    [catalog.tiaotiao, '你是哪天出生的？', /不能当作跳跳的生日/],
+    [catalog.tiaotiao, '那次牵手成功的是谁呀？', /最后和年糕牵手成功/],
+    [catalog.tiaotiao, '四眼是哪组的？', /星际鸡的四眼/],
+    [catalog.yunduo, '朵朵，聊聊你的告别舞台', /白纱裙/],
+    [catalog.yunduo, '大小姐的台步怎么走？', /脚尖、裙摆/],
+  ]) {
+    const messages = [{ role: 'user', text: '列出全团成员和关系网' }, { role: 'user', text: question }];
+    const chat = buildChatPrompt(pet.profile, { role: pet }, Object.keys(pet.actions), messages, limits);
+    assert.match(chat.instructions, expected);
+    assert.ok(tokenEstimate(chat.input + chat.instructions) + chat.maxOutputTokens <= limits.contextTokens);
+    await modelReply(pet, { messages, roster: ['云朵', '跳跳公主'] }, {
+      baseUrl: 'https://example.test', model: 'fixture', apiKey: 'fixture', limits,
+      fetchImpl: async (_url, request) => {
+        const body = JSON.parse(request.body);
+        assert.match(body.instructions, expected);
+        assert.doesNotMatch(body.instructions, /\uFFFD/);
+        assert.ok(tokenEstimate(body.input + body.instructions) + body.max_output_tokens <= limits.contextTokens);
+        return Response.json({ output_text: '{"text":"好呀。"}' });
+      },
+    });
+  }
+});
+
+
+test('Tiaotiao keeps stage cues distinct from events and names in conversation', () => {
+  const { roleContext } = require('./ai-runtime');
+  const pet = catalog.tiaotiao.profile;
+  const everyday = roleContext(pet, '今天过得怎么样？');
+  assert.match(everyday, /公主架子，通常只能端住一拍/);
+  assert.match(everyday, /举着相机那么久手酸不酸/);
+  assert.doesNotMatch(roleContext(pet, '你喜欢跳舞吗？'), /年鸡组·跳舞：/);
+  assert.match(roleContext(pet, '你和跳舞怎么准备随舞的？'), /头侧有粉色蝴蝶结/);
+  assert.match(roleContext(pet, '朵朵，你说呢？'), /朵朵，你想先跳哪一段/);
+  assert.doesNotMatch(roleContext(pet, '照片拍得好看吗？'), /直拍糊了/);
+  assert.doesNotMatch(roleContext(catalog.yunduo.profile, '大盘被灭灯了吗？'), /灯是跳跳灭的，没看错/);
 });

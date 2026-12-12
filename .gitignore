@@ -1,45 +1,10 @@
-# 运行时与构建产物
-runtime/
+node_modules/
 dist/
 tmp/
-
-# 依赖
-node_modules/
-tools/video/node_modules/
-
-# 本地配置与密钥
-.env
-
-# Python 缓存
-__pycache__/
-
-# 日志
-*.log
-
-# 原始实拍照片
-1/
-2/
-
-# Electron / 浏览器产生的本地数据
 **/userdata/
-**/_verify.html
-**/_chromeprofile/
-
-# 演示视频（体积大，不入库）
-demo/*.mp4
-
-# 本地调试/构建中间产物
-tools/launcher/_*.exe
-tools/launcher/_test*.cs
-pets/*/assets/spritesheet.png
-
-# 宣传片（不进开源仓库，仅本地留存）
-_promo/
-demo/介绍片*
-demo/*.mp4
-tools/make_intro_*.py
-tools/timeline.py
-tools/video/
-
-# 交接手册（仅本机，不进仓库）
-交接手册.md
+.env
+*.log
+__pycache__/
+pets/tiaotiao/ui/assets/
+pets/tiaotiao/build/
+.DS_Store

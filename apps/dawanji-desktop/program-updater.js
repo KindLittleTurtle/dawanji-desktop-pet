@@ -1,6 +1,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { updater } = require('./ai-runtime');
+const PROJECT_REPO = 'KindLittleTurtle/dawanji-desktop-pet';
+
+function migrateUpdateRepo(repo) {
+  return repo == null || String(repo).toLowerCase() === updater.DEFAULT_REPO.toLowerCase() ? PROJECT_REPO : repo;
+}
 
 function updateRepo(value) {
   const repo = String(value || '').trim();
@@ -50,4 +55,4 @@ async function downloadProgramUpdate({ result, root, mirror, signal, onProgress,
   throw lastError || new Error('没有可用下载源');
 }
 
-module.exports = { checkProgramUpdate, downloadProgramUpdate, releaseAsset, updateRepo };
+module.exports = { checkProgramUpdate, downloadProgramUpdate, releaseAsset, updateRepo, migrateUpdateRepo };
