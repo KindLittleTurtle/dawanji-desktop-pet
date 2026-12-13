@@ -1,8 +1,8 @@
-# 大湾鸡桌宠 1.1.2
+# 大湾鸡桌宠 1.1.3
 
 一个 Electron 主进程直接呈现云朵与跳跳两套桌宠形象。每只桌宠有自己的动画、窗口位置、大小和可见性。程序使用同一仓库中的原版角色资源。
 
-从这个目录运行 `npm start`。首次运行前，进入仓库内的 `pets/tiaotiao` 执行 `npm ci`、`python -m pip install -r requirements.txt` 和 `npm run assets:build`。角色资源和构建依赖均在本仓库内。右击托盘或任一桌宠可以打开控制台。
+从这个目录运行 `npm start`。首次运行前，进入仓库内的 `pets/tiaotiao` 执行 `npm ci`、`python -m pip install -r requirements.txt` 和 `npm run assets:build`。回到本目录再执行一次 `npm ci`，安装多形象版自己的 Electron；独立版继续用各自的依赖。角色资源和构建依赖均在本仓库内。右击托盘或任一桌宠可以打开控制台。
 
 单击摸摸头，双击连续摸两下。双击只发一次模型请求。模型收到的是被轻轻摸了两次头的情境，以及 45 秒内上一次触碰的反应，不会收到鼠标事件或单聊记录。模型未配置或超时则使用对应角色的本地短句。
 

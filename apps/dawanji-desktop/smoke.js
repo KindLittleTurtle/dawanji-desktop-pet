@@ -13,6 +13,8 @@ async function until(check, description) {
 }
 
 async function verify(control, pets, charactersDirectory, group, trayIcon, tray, startWalk, chatPause, proactive) {
+  assert.equal(process.versions.electron, require('./package.json').build.electronVersion);
+  console.log('Electron runtime', process.versions.electron);
   const panel = (source) => control.webContents.executeJavaScript(source);
   const cloud = pets.get('yunduo');
   const jump = pets.get('tiaotiao');
@@ -59,6 +61,103 @@ async function verify(control, pets, charactersDirectory, group, trayIcon, tray,
     }
     assert.equal(pending.size, 0, '两只桌宠分别自动移动');
     return;
+  }
+  // Exercise the real renderer/preload drag IPC against a native window, rather
+  // than only checking the clamping helper. Small moves expose DPI round-trip drift.
+  const { screen } = require('electron');
+  const canvasMatchesViewport = `(() => {
+    const canvas = document.getElementById('stage');
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    return canvas.width === Math.round(canvas.clientWidth * dpr) &&
+      canvas.height === Math.round(canvas.clientHeight * dpr);
+  })()`;
+  for (const pet of [cloud, jump]) {
+    const win = pet.window;
+    const [x, y] = win.getPosition();
+    const work = screen.getDisplayMatching(win.getBounds()).workArea;
+    const dx = x > work.x + work.width / 3 ? -1.37 : 1.37;
+    const dy = y > work.y + work.height / 3 ? -0.83 : 0.83;
+    const [width, height] = [pet.info.width, pet.info.height].map(value => Math.round(value * pet.scale));
+    const sizes = new Set();
+    await win.webContents.executeJavaScript(`window.pets.drag('begin', ${x}, ${y})`);
+    try {
+      for (let start = 0; start < 200; start += 20) {
+        await win.webContents.executeJavaScript(`for (let i = ${start + 1}; i <= ${start + 20}; i++)
+          window.pets.drag('move', ${x} + i * ${dx}, ${y} + i * ${dy});`);
+        const goalX = x + (start + 20) * dx;
+        await until(() => Math.abs(win.getPosition()[0] - goalX) <= 3, `${pet.info.name}拖动 ${start + 20}/200`);
+        const [w, h] = win.getContentSize();
+        sizes.add(`${w}x${h}`);
+        assert.ok(Math.abs(w - width) <= 3 && Math.abs(h - height) <= 3,
+          `${pet.info.name}移动时尺寸漂移：${[...sizes].join(', ')}，配置 ${width}x${height}`);
+      }
+    } finally {
+      await win.webContents.executeJavaScript("window.pets.drag('cancel', 0, 0)");
+    }
+    await until(() => win.webContents.executeJavaScript(canvasMatchesViewport), '拖动后画布像素匹配窗口和 DPI');
+    console.log('OK 连续移动尺寸', pet.info.name, await win.webContents.executeJavaScript('devicePixelRatio'), [...sizes]);
+    await panel(`window.pets.modify('${pet.info.id}', {resetPosition: true})`);
+  }
+  // Open the size tool through the same role selector and button used by users.
+  const { BrowserWindow } = require('electron');
+  for (const pet of [cloud, jump]) {
+    const id = pet.info.id;
+    const other = pet === cloud ? jump : cloud;
+    const before = pet.scale;
+    const otherBefore = other.scale;
+    await panel(`window.pets.modify('${id}', { scale: 1.1 })`);
+    await panel(`document.querySelector('[data-pet-id=${id}] .role-select').click();
+      document.querySelector('#roleCommands [data-tool=scale]').click()`);
+    let sizeWindow;
+    await until(() => {
+      sizeWindow = BrowserWindow.getAllWindows().find(win => {
+        const url = win.webContents.getURL();
+        return url.includes('/scale.html?') && new URL(url).searchParams.get('role') === id;
+      });
+      return sizeWindow?.isVisible();
+    }, `${pet.info.name}显示大小窗口`);
+    const size = (source) => sizeWindow.webContents.executeJavaScript(source);
+    await until(() => size("document.getElementById('value')?.textContent === '110%'"), '显示角色当前大小');
+    const [width, height] = sizeWindow.getContentSize();
+    console.log("缩放窗口内容", pet.info.name, width, height, await size("devicePixelRatio"));
+    assert.ok(await size(`document.documentElement.dataset.palette === "desktop" &&
+      getComputedStyle(document.documentElement).getPropertyValue("--pet-accent-start").trim() === "#a1c2df"`),
+      "选择任一角色都使用统一蓝色主题");
+    assert.ok(await size(`(() => {
+      const buttons = [...document.querySelectorAll('[data-scale]')];
+      return buttons.length === 5 && !document.querySelector('#close') &&
+        document.documentElement.scrollHeight <= innerHeight &&
+        buttons.every(button => {
+          const bounds = button.getBoundingClientRect();
+          return bounds.left >= 0 && bounds.right <= innerWidth &&
+            bounds.top >= 0 && bounds.bottom <= innerHeight;
+        });
+    })()`), '五个预设完整显示，且无重复关闭按钮');
+    await size(`document.querySelector('[data-scale="125"]').click()`);
+    await until(() => pet.scale === 1.25, '预设缩放选中角色');
+    await until(() => pet.window.webContents.executeJavaScript(canvasMatchesViewport), '缩放后画布像素匹配窗口和 DPI');
+    assert.equal(other.scale, otherBefore);
+    assert.equal(await size("document.querySelector('[aria-pressed=true]').dataset.scale"), '125');
+    await size(`document.getElementById('slider').value = '140';
+      document.getElementById('slider').dispatchEvent(new Event('input'))`);
+    await until(() => pet.scale === 1.4, '滑杆调整角色大小');
+    await until(() => size("document.getElementById('slider').value === '140' && !document.querySelector('[aria-pressed=true]')"), '滑杆和预设同步');
+    await size("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+    await until(() => !sizeWindow.isVisible(), 'Escape 关闭缩放窗口');
+    await panel(`window.pets.modify('${id}', { scale: ${before} })`);
+  }
+  for (const [kind, selector] of [['chat', '.send'], ['schedule', 'button.primary']]) {
+    await panel(`window.pets.openTool('yunduo', '${kind}')`);
+    let tool;
+    await until(() => {
+      tool = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes(`/${kind}.html?role=yunduo`));
+      return tool?.isVisible();
+    }, `${kind} 窗口`);
+    await until(() => tool.webContents.executeJavaScript(`(() => {
+      const button = document.querySelector(${JSON.stringify(selector)});
+      return button && getComputedStyle(button).backgroundImage.includes('rgb(161, 194, 223)');
+    })()`), `${kind} 窗口使用统一蓝色主题`);
+    tool.close();
   }
   await panel("window.pets.demo('tiaotiao')");
   await until(() => group.activities.some(({ petId }) => petId === 'tiaotiao'), '跳跳的动作进入内部记录');

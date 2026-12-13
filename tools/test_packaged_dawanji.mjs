@@ -23,6 +23,7 @@ let pendingTurn = false;
 let turnCancelled = false;
 const bubbleText = '嘿嘿，再往左一点点～';
 const patReply = '对，就是这里！小花都要歪啦～';
+const dragReply = '站稳啦，换个地方也挺好！';
 
 const model = createServer(async (request, response) => {
   let data = '';
@@ -34,6 +35,7 @@ const model = createServer(async (request, response) => {
   requests.push(context);
   bodies.push(body);
   let result = { text: '桌宠收到啦。', action: 'wave' };
+  if (context.event === 'drag-end') result = { text: dragReply, action: 'wave' };
   if (context.event === 'pat') result = {text:context.previous ? patReply : '朵朵也蹭蹭你的手心。',action:'jump'};
   if (context.discussion) {
     if (holdSecondTurn && context.discussion.index === 1) {
@@ -181,8 +183,41 @@ try {
     return !title || (role ? role === expectedId[title] : target.title.includes(title));
   }, title ? `${title} · ${filename}` : filename);
   const panel = await view('index');
+  if (process.env.DAWANJI_EXPECT_ELECTRON) {
+    const agent = await panel('navigator.userAgent');
+    assert.ok(agent.includes('Electron/' + process.env.DAWANJI_EXPECT_ELECTRON), agent);
+    console.log('Packaged Electron runtime', process.env.DAWANJI_EXPECT_ELECTRON);
+  }
   const cloud = await view('pet', '云朵');
   const jump = await view('pet', '跳跳公主');
+  // Exercise renderer pointer handling and the actual native window/IPC. Synthetic
+  // pointer capture alone is stubbed because the browser only captures trusted input.
+  const gesture = (pet, end, dx) => pet(`(() => {
+    const canvas = document.getElementById('stage');
+    const capture = canvas.setPointerCapture;
+    canvas.setPointerCapture = () => {};
+    const send = (type, distance) => canvas.dispatchEvent(new PointerEvent(type, {
+      button: 0, pointerId: 19, screenX: screenX + distance, screenY,
+    }));
+    const startX = screenX;
+    const startY = screenY;
+    const fixed = (type, distance) => canvas.dispatchEvent(new PointerEvent(type, {
+      button: 0, pointerId: 19, screenX: startX + distance, screenY: startY,
+    }));
+    try {
+      send('pointerdown', 0);
+      fixed('pointermove', ${dx});
+      fixed(${JSON.stringify(end)}, ${dx});
+      fixed('lostpointercapture', ${dx});
+    } finally { canvas.setPointerCapture = capture; }
+  })()`);
+  const cloudStart = await cloud('screenX');
+  await gesture(cloud, 'pointerup', -52);
+  await until(async () => await cloud('screenX') < cloudStart - 20, '拖动移动真实窗体');
+  const offlineDrag = await view('speech', '云朵');
+  await until(() => offlineDrag("/这里景色也不错|朵朵在这儿歇/.test(document.getElementById('speechText')?.textContent)"),
+    '模型未启用时显示云朵拖动反馈');
+  assert.equal(requests.length, 0, '离线拖动不调用模型');
   // Observe the actual canvas after drawImage, independently of the reply and IPC payload.
   async function watchPaint(pet) {
     await until(() => pet("document.getElementById('stage').dataset.action === 'idle'"), '上一次动作结束');
@@ -419,7 +454,7 @@ try {
       // Each complete cycle traverses the 24-frame strip from left to right.
       const cycles = cols.filter((c,i) => c >= 19 && cols[i-1] < 19).length;
       assert.equal(cycles, times, JSON.stringify(cols));
-      assert.equal(requests.length, before+1, '连续摸头只发一次请求');
+      assert.equal(requests.slice(before).filter(item => item.event === 'pat').length, 1, JSON.stringify(requests.slice(before)));
       await checkPaint(pet, times === 1 ? '单击摸头' : '双击连续摸头', ['pat']);
     };
   }
@@ -445,6 +480,24 @@ try {
   const checkCloud = await beginPat(cloud, 2);
   assert.equal(requests.at(-1).previous, undefined, '不混用另一角色的触碰记录');
   await checkCloud();
+
+  for (const [name, pet] of [['跳跳公主', jump], ['云朵', cloud]]) {
+    const beforeDrag = requests.length;
+    await gesture(pet, 'pointercancel', -30);
+    await delay(330);
+    assert.ok(!requests.slice(beforeDrag).some(item => ['pat','drag-end'].includes(item.event)), '取消拖动不触发摸头或拖动请求');
+    await gesture(pet, 'pointerup', -42);
+    const dragIndex = await until(() => { const i = requests.findIndex((item, index) => index >= beforeDrag && item.event === 'drag-end'); return i >= 0 ? i : null; }, '松手后调用模型');
+    const input = requests[dragIndex];
+    assert.equal(input.event, 'drag-end');
+    assert.deepEqual(Object.keys(input).sort(), ['event', 'gesture', 'userName']);
+    assert.ok(bodies[dragIndex].instructions.includes(`你是${name}`));
+    assert.ok(!bodies[dragIndex].tools?.length);
+    const movedBubble = await view('speech', name);
+    await until(() => movedBubble(`document.getElementById('speechText')?.textContent === ${JSON.stringify(dragReply)}`), '被移动的角色显示模型回应');
+    await delay(330);
+    assert.deepEqual(requests.slice(beforeDrag).map(item => item.event).filter(event => ['pat','drag-end'].includes(event)), ['drag-end'], '一次拖动只调用一次模型，不同时摸头');
+  }
 
   await panel.focus();
   assert.equal(await cloud("Boolean(document.getElementById('peer'))"), false);
@@ -487,12 +540,26 @@ try {
     console.log('CDP 已验证动作绘制', id, actions.length);
     await panel(`window.pets.play('${id}', 'idle')`);
   }
-  await panel("window.pets.openTool('yunduo','scale')");
-  const scale = await view('scale', '云朵');
-  await until(() => scale("document.querySelectorAll('[data-scale]').length > 1"), '缩放面板');
-  await scale("window.petApp.setScale(1.15)");
-  await until(() => panel("window.pets.init().then(state => state.pets.find(p => p.id === 'yunduo').scale === 1.15)"), '缩放状态');
-  await scale("window.petApp.setScale(1)");
+  for (const [id, name] of [['yunduo', '云朵'], ['tiaotiao', '跳跳公主']]) {
+    await panel(`window.pets.openTool('${id}','scale')`);
+    const scale = await view('scale', name);
+    await until(() => scale("document.readyState === 'complete'"), '缩放面板');
+    assert.ok(await scale(`(() => {
+      const buttons = [...document.querySelectorAll('[data-scale]')];
+      return document.documentElement.dataset.palette === 'desktop' &&
+        getComputedStyle(document.documentElement).getPropertyValue('--pet-accent-start').trim() === '#a1c2df' &&
+        buttons.length === 5 && buttons.every(button => {
+          const rect = button.getBoundingClientRect();
+          return rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
+        });
+    })()`), `${name}使用统一配色，五个缩放预设完整显示`);
+    await scale.click('[data-scale="125"]');
+    await until(() => panel(`window.pets.init().then(state => state.pets.find(p => p.id === '${id}').scale === 1.25)`), '缩放状态');
+    await scale.click('[data-scale="100"]');
+    await until(() => panel(`window.pets.init().then(state => state.pets.find(p => p.id === '${id}').scale === 1)`), '恢复原缩放');
+    await scale("window.petApp.closeScalePanel()");
+  }
+  console.log('CDP 已验证成品中双角色缩放布局、统一主题和按钮操作');
   await panel("window.pets.modify('yunduo',{ alwaysOnTop: false, autonomous:false })");
   assert.ok(await panel("window.pets.init().then(state => state.pets.some(p => p.id === 'yunduo' && !p.alwaysOnTop && !p.autonomous))"));
   await panel("window.pets.modify('yunduo',{alwaysOnTop:true,autonomous:true})");

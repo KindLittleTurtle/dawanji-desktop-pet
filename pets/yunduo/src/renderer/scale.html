@@ -2,84 +2,94 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';">
   <title>显示大小</title>
+  <link rel="stylesheet" href="palette.css">
+  <script src="palette.js"></script>
   <style>
     * { box-sizing: border-box; }
-    html, body {
+    body {
       margin: 0;
-      height: 100%;
-      background: transparent;
-      -webkit-app-region: drag;
+      background: #191c21;
       font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
       color: #f3f5fa;
-      overflow: hidden;
+      color-scheme: dark;
     }
-    .card {
-      margin: 8px;
-      height: calc(100% - 16px);
-      border-radius: 16px;
-      background: rgba(24, 26, 34, 0.92);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+    main {
+      display: grid;
+      gap: 8px;
       padding: 14px 16px 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
     }
-    .row { display: flex; align-items: baseline; justify-content: space-between; }
-    .title { font-size: 13px; letter-spacing: .04em; color: #c9cede; }
-    .value { font-size: 13px; font-variant-numeric: tabular-nums; color: #ff9ec4; font-weight: 600; }
+    .summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .label { font-size: 13px; font-weight: 600; }
+    .value { font-size: 16px; font-variant-numeric: tabular-nums; color: var(--pet-accent-text, #ff9ec4); font-weight: 700; }
     input[type="range"] {
       -webkit-appearance: none;
+      display: block;
       width: 100%;
-      height: 22px;
+      height: 24px;
+      margin: 0;
       background: transparent;
-      -webkit-app-region: no-drag;
       cursor: pointer;
     }
     input[type="range"]::-webkit-slider-runnable-track {
-      height: 6px;
+      height: 4px;
       border-radius: 999px;
-      background: linear-gradient(90deg, #ff8fbe 0%, #ff8fbe var(--pct, 25%), rgba(255,255,255,.16) var(--pct, 25%), rgba(255,255,255,.16) 100%);
+      background: linear-gradient(90deg, var(--pet-accent-start, #ff8fbe) var(--pct, 25%), #3c414b var(--pct, 25%));
     }
     input[type="range"]::-webkit-slider-thumb {
       -webkit-appearance: none;
-      width: 18px;
-      height: 18px;
+      width: 16px;
+      height: 16px;
       margin-top: -6px;
       border-radius: 50%;
-      background: #fff;
-      border: 3px solid #ff77b2;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, .35);
+      background: #f3f5fa;
+      border: 2px solid var(--pet-accent-solid, #ff77b2);
     }
-    .hint { font-size: 11px; color: #8b93a7; }
-    .close {
-      position: absolute;
-      top: 14px;
-      right: 18px;
-      -webkit-app-region: no-drag;
-      width: 18px; height: 18px;
-      border: 0; border-radius: 50%;
-      background: rgba(255,255,255,.1);
-      color: #dfe4f0; font-size: 12px; line-height: 18px;
+    .presets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+    .presets button {
+      min-height: 30px;
+      padding: 3px 2px;
+      border: 1px solid #444a55;
+      border-radius: 7px;
+      color: inherit;
+      background: #252a32;
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1.25;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
       cursor: pointer;
     }
-    .close:hover { background: rgba(255,90,120,.55); }
-    .presets { display: flex; justify-content: center; gap: 5px; margin-top: 8px; }
-    .presets button { color: inherit; background: #3f2d39; border: 1px solid #786075; border-radius: 6px; padding: 4px 7px; cursor: pointer; }
+    .presets button:hover { background: #303742; }
+    .presets button[aria-pressed="true"] {
+      color: var(--pet-accent-text, #ff9ec4);
+      border-color: var(--pet-accent-border, #786075);
+      background: var(--pet-accent-surface, #3f2d39);
+      font-weight: 700;
+    }
+    :focus-visible { outline: 2px solid var(--pet-accent-solid, #ff77b2); outline-offset: 2px; }
+    @media (max-width: 260px) {
+      .presets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
   </style>
 </head>
 <body>
-  <div class="card">
-    <button class="close" id="close" title="关闭">✕</button>
-    <div class="row">
-      <span class="title">显示大小</span>
-      <span class="value" id="value">100%</span>
+  <main>
+    <div class="summary">
+      <label class="label" for="slider">角色缩放</label>
+      <output class="value" id="value" for="slider" aria-live="off">100%</output>
     </div>
-    <input id="slider" type="range" min="50" max="250" step="5" value="100">
-    <div class="presets" aria-label="一键缩放"><button type="button" data-scale="75">75%</button><button type="button" data-scale="100">100%</button><button type="button" data-scale="125">125%</button><button type="button" data-scale="150">150%</button><button type="button" data-scale="200">200%</button></div>
-  </div>
+    <input id="slider" type="range" min="50" max="250" step="5" value="100" aria-valuetext="100%">
+    <div class="presets" role="group" aria-label="一键缩放">
+      <button type="button" data-scale="75" aria-pressed="false">75%</button>
+      <button type="button" data-scale="100" aria-pressed="true">100%</button>
+      <button type="button" data-scale="125" aria-pressed="false">125%</button>
+      <button type="button" data-scale="150" aria-pressed="false">150%</button>
+      <button type="button" data-scale="200" aria-pressed="false">200%</button>
+    </div>
+  </main>
   <script src="scale.js"></script>
 </body>
 </html>

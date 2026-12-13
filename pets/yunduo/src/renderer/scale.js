@@ -1,6 +1,6 @@
 const slider = document.getElementById('slider');
 const valueEl = document.getElementById('value');
-const closeBtn = document.getElementById('close');
+const presets = Array.from(document.querySelectorAll('[data-scale]'));
 
 function percent(scale) {
   return Math.round(Number(scale) * 100);
@@ -9,6 +9,8 @@ function percent(scale) {
 function paint(pct) {
   valueEl.textContent = `${pct}%`;
   slider.value = String(pct);
+  slider.setAttribute('aria-valuetext', `${pct}%`);
+  for (const button of presets) button.setAttribute('aria-pressed', String(Number(button.dataset.scale) === pct));
   const ratio = (pct - 50) / (250 - 50) * 100;
   slider.style.setProperty('--pct', `${ratio}%`);
 }
@@ -21,16 +23,12 @@ function chooseScale(pct) {
 }
 
 slider.addEventListener('input', () => chooseScale(Number(slider.value)));
-document.querySelectorAll('[data-scale]').forEach((button) => {
+presets.forEach((button) => {
   button.addEventListener('click', () => chooseScale(Number(button.dataset.scale)));
 });
 
-closeBtn.addEventListener('click', () => {
-  if (window.petApp && window.petApp.closeScalePanel) window.petApp.closeScalePanel();
-});
-
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') closeBtn.click();
+  if (event.key === 'Escape') window.petApp?.closeScalePanel?.();
 });
 
 if (window.petApp && window.petApp.onScaleChanged) {

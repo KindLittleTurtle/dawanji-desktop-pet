@@ -1,0 +1,37 @@
+/* Keep the standalone renderer's pink colors unless the multi-pet app opts in. */
+:root {
+  --pet-accent-start: #ff8fbe;
+  --pet-action-start: #ff7db1;
+  --pet-action-end: #ffb0ce;
+  --pet-chat-start: #ff86b6;
+  --pet-chat-end: #ffadcc;
+  --pet-chat-ink: #4a1d30;
+  --pet-send-ink: #4a1b30;
+  --pet-accent-solid: #ff77b2;
+  --pet-accent-text: #ff9ec4;
+  --pet-accent-ink: #491a2f;
+  --pet-accent-surface: #3f2d39;
+  --pet-accent-border: #786075;
+}
+
+:root[data-palette="desktop"] {
+  color-scheme: dark;
+  --pet-accent-start: #a1c2df;
+  --pet-action-start: var(--pet-accent-start);
+  --pet-action-end: #dce6ee;
+  --pet-chat-start: var(--pet-action-start);
+  --pet-chat-end: var(--pet-action-end);
+  --pet-chat-ink: var(--pet-accent-ink);
+  --pet-send-ink: var(--pet-accent-ink);
+  --pet-accent-solid: #8cb4d8;
+  --pet-accent-text: #c4ddf2;
+  --pet-accent-ink: #20252a;
+  --pet-accent-surface: #293746;
+  --pet-accent-border: #566f84;
+}
+
+:root[data-palette="desktop"],
+:root[data-palette="desktop"] body {
+  background-color: #191c21;
+  color: #f2f4f6;
+}

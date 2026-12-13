@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self';">
   <title>和云朵聊天</title>
+  <link rel="stylesheet" href="palette.css">
+  <script src="palette.js"></script>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -67,8 +69,8 @@
       border-bottom-left-radius: 5px;
     }
     .msg.user .bubble {
-      background: linear-gradient(135deg, #ff86b6, #ffadcc);
-      color: #4a1d30;
+      background: linear-gradient(135deg, var(--pet-chat-start), var(--pet-chat-end));
+      color: var(--pet-chat-ink);
       border-bottom-right-radius: 5px;
     }
     .tool {
@@ -158,8 +160,8 @@
       height: 33px;
       border: 0;
       border-radius: 11px;
-      background: linear-gradient(135deg,#ff7db1,#ffb0ce);
-      color: #4a1b30;
+      background: linear-gradient(135deg,var(--pet-action-start), var(--pet-action-end));
+      color: var(--pet-send-ink);
       font: inherit;
       font-size: 13px;
       font-weight: 700;

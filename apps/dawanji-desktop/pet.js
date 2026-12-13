@@ -75,16 +75,36 @@ function refreshVisibility() {
   }
 }
 
+function fitCanvas() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
+  const height = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if (canvas.width === width && canvas.height === height) return;
+  canvas.width = width;
+  canvas.height = height;
+  if (current) current.frame = -1; // Changing the backing store clears its current frame.
+  refreshVisibility();
+}
+
+function watchDevicePixelRatio() {
+  window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener('change', () => {
+    fitCanvas();
+    watchDevicePixelRatio();
+  }, { once: true });
+}
+
 canvas.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0) return;
-  pointer = { x: event.screenX, y: event.screenY, dragging: false };
+  if (event.button !== 0 || pointer) return;
+  pointer = { id: event.pointerId, x: event.screenX, y: event.screenY, dragging: false };
   canvas.setPointerCapture(event.pointerId);
 });
 canvas.addEventListener('pointermove', (event) => {
-  if (!pointer) return;
+  if (pointer?.id !== event.pointerId) return;
   const { screenX, screenY } = event;
   if (!pointer.dragging && Math.abs(pointer.x - screenX) + Math.abs(pointer.y - screenY) > 4) {
     pointer.dragging = true;
+    clearTimeout(clickTimeout);
+    clickTimeout = null;
     window.pets.drag('begin', pointer.x, pointer.y);
     const drag = info.actions.drag ? 'drag' : 'drag-right';
     if (info.actions[drag]) play(drag, null, screenX < pointer.x);
@@ -92,9 +112,9 @@ canvas.addEventListener('pointermove', (event) => {
   if (pointer.dragging) window.pets.drag('move', screenX, screenY);
 });
 function endPointer(event) {
-  if (!pointer) return;
+  if (pointer?.id !== event.pointerId) return;
   if (pointer.dragging) {
-    window.pets.drag('end', event.screenX, event.screenY);
+    window.pets.drag(event.type === 'pointerup' ? 'end' : 'cancel', event.screenX, event.screenY);
     play('idle');
   }
   else if (event.type === 'pointerup') {
@@ -118,8 +138,8 @@ window.pets.onAction((payload) => play(payload.action, payload.token, payload.fl
 window.pets.init().then((state) => {
   info = state.pet;
   document.title = info.name;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(info.width * dpr);
-  canvas.height = Math.round(info.height * dpr);
+  fitCanvas();
+  window.addEventListener('resize', fitCanvas);
+  watchDevicePixelRatio();
   return play('idle');
 }).catch((error) => console.error(error.message));

@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';">
   <title>云朵日程</title>
+  <link rel="stylesheet" href="palette.css">
+  <script src="palette.js"></script>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -46,7 +48,7 @@
       font-size: 12px;
       cursor: pointer;
     }
-    button.primary { border-color: 0; background: linear-gradient(135deg,#ff7db1,#ffb0ce); color: #491a2f; font-weight: 700; }
+    button.primary { border-color: 0; background: linear-gradient(135deg,var(--pet-action-start), var(--pet-action-end)); color: var(--pet-accent-ink); font-weight: 700; }
     .list { margin-top: 14px; display: grid; gap: 9px; max-height: 390px; overflow-y: auto; }
     .item {
       display: grid;

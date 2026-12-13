@@ -2,7 +2,7 @@ const { spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 
-const electron = require(require.resolve('electron', { paths: [__dirname, path.join(__dirname, '../../pets/tiaotiao')] }));
+const electron = require('electron');
 const args = [__dirname, ...process.argv.slice(2)];
 const smoke = args.includes('--smoke');
 // This source launcher uses the same Windows development mode as TiaoTiao.

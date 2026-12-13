@@ -118,6 +118,13 @@ test('Dawanji downloads its own installer and rejects an invalid digest', async 
   await assert.rejects(downloadProgramUpdate({ result: { ...found, asset: { ...asset, digest: `sha256:${'0'.repeat(64)}` } }, root, mirror: 'direct', fetchImpl }), /校验失败/);
 });
 
+test('source and packaged Dawanji use the same pinned Electron version', () => {
+  const manifest = require('./package.json');
+  const lock = require('./package-lock.json');
+  assert.equal(manifest.build.electronVersion, manifest.devDependencies.electron);
+  assert.equal(lock.packages['node_modules/electron'].version, manifest.build.electronVersion);
+});
+
 test('old default migrates to standalone repository, disabled and custom choices survive', () => {
   const { migrateUpdateRepo } = require('./program-updater');
   for (const old of [undefined, 'KindLittleTurtle/yunduo-desktop-pet']) assert.equal(migrateUpdateRepo(old), 'KindLittleTurtle/dawanji-desktop-pet');
@@ -158,6 +165,26 @@ test('a touch never displays a mouse report or counted narration, without changi
       Response.json({output_text: JSON.stringify({text,action:'jump'})})};
     assert.deepEqual(await modelReply(catalog.yunduo, touchContext(true), config, 'touch'), { text:'', action:null });
     assert.deepEqual(await modelReply(catalog.yunduo, {messages:[]}, config), {text,action:'jump'});
+  }
+});
+
+test('drag feedback is role-specific, does not expose position, and rejects UI narration', async () => {
+  const { dragContext, dragFallback } = require('./group');
+  for (const pet of [catalog.tiaotiao, catalog.yunduo]) {
+    const other = dragFallback(pet.id);
+    assert.notEqual(dragFallback(pet.id, other), other);
+    const request = (text, action) => modelReply(pet, dragContext(), {
+      baseUrl: 'http://localhost', fetchImpl: async (_, init) => {
+        const body = JSON.parse(init.body);
+        assert.deepEqual(Object.keys(JSON.parse(body.input)).sort(), ['event','gesture']);
+        assert.equal(JSON.parse(body.input).event, 'drag-end');
+        assert.match(body.instructions, /落稳后/);
+        assert.ok(!body.tools?.length);
+        return Response.json({output_text: JSON.stringify({text, action})});
+      },
+    }, 'drag');
+    assert.deepEqual(await request('这边也挺舒服的。','wave'), {text:'这边也挺舒服的。',action:pet.actions.wave ? 'wave' : null});
+    assert.deepEqual(await request('我被鼠标拖拽到了新坐标。','wave'), {text:'',action:null});
   }
 });
 

@@ -46,6 +46,20 @@ function touchFallback(id, doubleClick, previous) {
   return choices[Math.floor(Math.random() * choices.length)];
 }
 
+function dragContext() {
+  return { event: 'drag-end', gesture: '用户刚把你挪到桌面上的新位置，你已经落稳了' };
+}
+
+function dragFallback(id, previous) {
+  const lines = id === 'tiaotiao'
+    ? ['欸，这边还挺适合跳舞！', '站稳啦！这边看起来也不错。']
+    : id === 'yunduo'
+      ? ['这里景色也不错。', '朵朵在这儿歇一小会儿。']
+      : ['这里也挺舒服的。', '好啦，我在这儿待会儿。'];
+  const choices = lines.filter(text => text !== previous);
+  return choices[Math.floor(Math.random() * choices.length)];
+}
+
 async function modelReply(pet, context, config, purpose = 'group') {
   const limits = config.limits || modelSettings(config);
   const group = purpose === 'group';
@@ -53,13 +67,17 @@ async function modelReply(pet, context, config, purpose = 'group') {
   const turns = context.messages || [];
   const previous = turns.at(-1);
   const partner = previous?.role === 'pet' && previous.name !== context.speaker;
-  const actions = Object.keys(pet.actions).filter(id => purpose !== 'touch' ||
-    ['laugh', 'shy', 'smile', 'happy', 'blush', 'surprised', 'think'].includes(id));
+  const actions = Object.keys(pet.actions).filter(id => {
+    if (purpose === 'touch') return ['laugh', 'shy', 'smile', 'happy', 'blush', 'surprised', 'think'].includes(id);
+    if (purpose === 'drag') return ['wave', 'laugh', 'smile', 'happy', 'surprised', 'think'].includes(id);
+    return true;
+  });
   const rules = [
     `你是${pet.name}，自称${pet.selfReference || pet.name}。`,
     discussion ? '现在是伙伴间对聊，直接和群里的伙伴说话，用户在旁听。用一两句自然口语，不加说话人前缀，不把问题抛给用户。'
       : `自然需要称呼用户时用“${context.userName || (pet.id === 'tiaotiao' ? 'ee99' : '你')}”，无需每句称呼。`,
     purpose === 'touch' ? 'gesture 是刚才发生在你身上的事，仅作背景。结合 previous 自然接话，用自己的口吻直接说当下的感受或俏皮回应，20 字以内。不要复述动作、提及操作方式或次数，不要旁白、打招呼或说收到。action 只选后续表情或 null。'
+      : purpose === 'drag' ? 'gesture 描述刚发生的事。以自己的口吻说一句落稳后的感受，20 字以内。不复述拖动过程，不提鼠标、坐标、屏幕边缘或电脑操作，不假装看见具体物品。只选表情动作或 null。'
       : group ? '只以你自己的身份加入群聊，不替用户或其他桌宠说话。动作资料只作内部背景，别主动复述记录或提到通知。只有用户直接问到相关动作时才自然作答，不猜测别人的想法。' : '你正在主动发一个简短气泡。写一两句轻柔的话，避免打断用户。',
     discussion ? [
       partner ? '接住最后一位伙伴刚说的具体内容，回应它的问题、接梗或给出不同想法，别重复原话。'
@@ -105,6 +123,10 @@ async function modelReply(pet, context, config, purpose = 'group') {
       return { text: '', action: null };
     }
     if (!actions.includes(reply.action)) return { ...reply, action: null };
+  }
+  if (purpose === 'drag') {
+    if (/鼠标|坐标|拖拽|拖动|指针|屏幕边缘|mouse|pointer/i.test(reply.text)) return { text: '', action: null };
+    return { ...reply, action: actions.includes(reply.action) ? reply.action : null };
   }
   return reply;
 }
@@ -226,4 +248,4 @@ class PetGroup {
   }
 }
 
-module.exports = { PetGroup, modelReply, parseReply, demoReply, touchContext, touchFallback };
+module.exports = { PetGroup, modelReply, parseReply, demoReply, touchContext, touchFallback, dragContext, dragFallback };

@@ -4,7 +4,7 @@ const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { discoverCharacters, seedCharacterLibrary } = require('./catalog');
-const { PetGroup, modelReply, demoReply, touchContext, touchFallback } = require('./group');
+const { PetGroup, modelReply, demoReply, touchContext, touchFallback, dragContext, dragFallback } = require('./group');
 const { normalizeBaseUrl, categorizeProcess, preferences, readAttachment, modelSettings } = require('./ai-runtime');
 const { PetServices, checkedModel, probeModel } = require('./pet-services');
 const { checkProgramUpdate, downloadProgramUpdate, updateRepo, migrateUpdateRepo } = require('./program-updater');
@@ -139,6 +139,12 @@ function constrain(pet, position) {
     y: Math.round(Math.max(work.y, Math.min(y, work.y + work.height - height))), width, height };
 }
 
+function placePet(pet, position) {
+  // Electron's setPosition() reuses the measured size, which can grow on each
+  // round trip at fractional Windows DPI. Always use the configured dimensions.
+  pet.window.setBounds(constrain(pet, position));
+}
+
 async function loadTrayIcon() {
   try {
     const image = nativeImage.createFromBuffer(fs.readFileSync(path.join(__dirname, 'tray.png')));
@@ -242,14 +248,16 @@ function openTool(id, kind) {
   const pet = pets.get(id);
   const windows = {
     chat: ['聊天与办公', 560, 720], settings: ['角色设置', 466, 568],
-    schedule: ['日程', 450, 650], scale: ['显示大小', 310, 128], gallery: ['动作画廊', 520, 590],
+    schedule: ['日程', 450, 650], scale: ['显示大小', 328, 148], gallery: ['动作画廊', 520, 590],
   };
   if (!pet || !Object.hasOwn(windows, kind)) throw new Error('找不到该角色工具');
   let win = [...toolWindows].find(([, role]) => role.id === id && role.kind === kind)?.[0];
   if (!win || win.isDestroyed()) {
     const [label, width, height] = windows[kind];
     win = new BrowserWindow({ title: `${pet.services.view().characterName} · ${label}`, width, height,
-      resizable: kind !== 'scale', backgroundColor: '#191c21', webPreferences: windowOptions() });
+      // Size the scale tool by its web content, not by the OS title bar and frame.
+      ...(kind === 'scale' ? { useContentSize: true, resizable: false, maximizable: false } : {}),
+      backgroundColor: '#191c21', webPreferences: windowOptions() });
     toolWindows.set(win, { id, kind, label });
     if (kind === 'chat') win.on('focus', () => chatStarted());
     win.removeMenu();
@@ -257,13 +265,15 @@ function openTool(id, kind) {
     win.on('page-title-updated', (event) => event.preventDefault());
     win.on('close', (event) => { if (!stopping) { event.preventDefault(); win.hide(); } });
     win.on('closed', () => toolWindows.delete(win));
-    win.webContents.once('did-finish-load', () => {
-      win.webContents.insertCSS(
-        'html, body { background-color: #191c21; color: #f2f4f6; } .primary, .send { background: #dbe5ed !important; color: #252930 !important; } .msg.user .bubble { background: #3e4853 !important; color: #f2f4f6 !important; }',
-      ).catch(() => {});
-      if (kind === 'scale' && !win.isDestroyed()) win.webContents.send('tool:scale', pet.scale);
+    const isSharedTool = kind !== 'gallery' && kind !== 'settings';
+    if (kind === 'scale') {
+      win.webContents.once('did-finish-load', () => {
+        if (!win.isDestroyed()) win.webContents.send('tool:scale', pet.scale);
+      });
+    }
+    win.loadFile(path.join(isSharedTool ? sharedUI : __dirname, `${kind}.html`), {
+      query: isSharedTool ? { role: id, edition: 'desktop' } : { role: id },
     });
-    win.loadFile(path.join(['gallery', 'settings'].includes(kind) ? __dirname : sharedUI, `${kind}.html`), { query: { role: id } });
   }
   if (win.isMinimized()) win.restore();
   win.show();
@@ -340,6 +350,7 @@ function openPet(pet) {
     pet.window = new BrowserWindow({ ...constrain(pet, pet.position), title: pet.info.name,
       transparent: true, backgroundColor: '#00000000', frame: false, resizable: false, alwaysOnTop: pet.alwaysOnTop, skipTaskbar: true,
       hasShadow: false, show: false, webPreferences: windowOptions() });
+    placePet(pet, pet.position);
     pet.window.removeMenu();
     pet.window.setVisibleOnAllWorkspaces(true);
     pet.window.on('close', (event) => { if (!stopping) { event.preventDefault(); changePet(pet.info.id, { visible: false }); } });
@@ -415,7 +426,7 @@ function changePet(id, input) {
   if (scale) {
     stopWalk(pet);
     pet.scale = scale;
-    if (pet.window) pet.window.setBounds(constrain(pet, pet.window.getPosition()));
+    if (pet.window) placePet(pet, pet.window.getPosition());
     sendToTools(id, 'tool:scale', scale, 'scale');
   }
   if (typeof input.alwaysOnTop === 'boolean') {
@@ -456,7 +467,7 @@ function changePet(id, input) {
     const work = screen.getPrimaryDisplay().workArea;
     const index = [...pets.keys()].indexOf(id);
     pet.position = [work.x + work.width - (index % 4 + 1) * 210, work.y + work.height - (Math.floor(index / 4) + 1) * 230];
-    if (pet.window) pet.window.setBounds(constrain(pet, pet.position));
+    if (pet.window) placePet(pet, pet.position);
   }
   menu();
   scheduleSave();
@@ -484,6 +495,7 @@ async function proactive(pet, demoOnly = false, manual = false) {
   const generation = chatPause.generation;
   if (automatic && (pet.touchRequest || chatPause.blocked())) return false;
   const lastTouch = pet.lastTouch;
+  const lastDrag = pet.lastDrag;
   if (!pet.visible || !pet.ready || pet.thinking || pet.walk || pet.drag || !pet.info.auto.length) return false;
   pet.thinking = true;
   try {
@@ -504,7 +516,7 @@ async function proactive(pet, demoOnly = false, manual = false) {
         text = result.text;
       } catch (error) { console.error(error.message); }
     }
-    if (pet.drag || !pet.visible || pet.lastTouch !== lastTouch || (automatic && (!pet.autonomous || chatPause.blocked(generation)))) return false;
+    if (pet.drag || !pet.visible || pet.lastTouch !== lastTouch || pet.lastDrag !== lastDrag || (automatic && (!pet.autonomous || chatPause.blocked(generation)))) return false;
     if (!text && wantsSpeech) text = pet.info.demo.text;
     const played = pets.get(pet.info.id) === pet && playAction(pet.info.id, action, automatic ? 'idle' : 'proactive', text);
     return played;
@@ -574,8 +586,7 @@ function animateWalk(pet) {
   const advance = () => {
     if (pet.walk !== walk || pet.window.isDestroyed()) return;
     step++;
-    const target = constrain(pet, [x + dx * step / 16, y + dy * step / 16]);
-    pet.window.setPosition(target.x, target.y);
+    placePet(pet, [x + dx * step / 16, y + dy * step / 16]);
     if (step < 16) walk.timer = setTimeout(advance, 55);
     else {
       const [endX, endY] = pet.window.getPosition();
@@ -862,21 +873,59 @@ ipcMain.on('dawanji:painted', (event, token) => {
   if (pet.walk?.token === token) animateWalk(pet);
   pet.pending = null;
 });
+function moveDraggedPet(pet, position) {
+  const { origin, offset } = pet.drag;
+  placePet(pet, [position[0] + offset[0], position[1] + offset[1]]);
+  const [actualX, actualY] = pet.window.getPosition();
+  if (Math.abs(actualX - origin[0]) + Math.abs(actualY - origin[1]) > 4) pet.drag.moved = true;
+}
+
+async function reactToDrag(pet) {
+  const available = () => !stopping && pet.visible && pet.ready && !pet.drag &&
+    pets.get(pet.info.id) === pet && !group.busy && !pet.services.busy &&
+    !['chat', 'group', 'schedule'].includes(pet.bubble && pet.speech?.source);
+  if (!available()) return;
+  const request = new AbortController();
+  pet.touchRequest = request;
+  const config = pet.services.runtime();
+  pet.lastAiAt = Date.now();
+  let response;
+  const timer = setTimeout(() => request.abort(), 6500);
+  try {
+    if (config.enabled && config.apiKey && config.model) {
+      response = await modelReply(pet.info, { ...dragContext(), userName: config.userName },
+        { ...config, cancelSignal: request.signal }, 'drag');
+    }
+  } catch { /* Match the role's local reaction if the model is unavailable. */ }
+  finally { clearTimeout(timer); }
+  if (pet.touchRequest !== request) return;
+  pet.touchRequest = null;
+  if (!available()) return;
+  const line = response?.text || dragFallback(pet.info.id, pet.lastDragLine);
+  pet.lastDragLine = line;
+  const action = response?.action || (!response?.text && pet.info.actions.wave ? 'wave' : null);
+  if (action) playAction(pet.info.id, action, 'proactive');
+  showBubble(pet, line, 'proactive');
+}
+
 ipcMain.on('dawanji:drag', (event, phase, position) => {
   const pet = petFrom(event);
-  if (!pet || !Array.isArray(position) || position.length !== 2 || !position.every(Number.isFinite)) return;
-  if (phase === 'begin') {
+  if (!pet?.visible || !Array.isArray(position) || position.length !== 2 || !position.every(Number.isFinite)) return;
+  if (phase === 'begin' && !pet.drag) {
     cancelTouch(pet);
     stopWalk(pet);
     pet.pending = null;
-    const [x, y] = pet.window.getPosition();
-    pet.drag = [x - position[0], y - position[1]];
+    const origin = pet.window.getPosition();
+    pet.drag = { origin, offset: [origin[0] - position[0], origin[1] - position[1]], moved: false };
+    pet.lastDrag = pet.drag;
   } else if (phase === 'move' && pet.drag) {
-    const { x, y } = constrain(pet, [position[0] + pet.drag[0], position[1] + pet.drag[1]]);
-    pet.window.setPosition(x, y);
-  } else if (phase === 'end') {
+    moveDraggedPet(pet, position);
+  } else if ((phase === 'end' || phase === 'cancel') && pet.drag) {
+    if (phase === 'end') moveDraggedPet(pet, position);
+    const { moved } = pet.drag;
     pet.drag = null;
     scheduleSave();
+    if (phase === 'end' && moved) reactToDrag(pet).catch(error => console.error(error.message));
   }
 });
 ipcMain.on('dawanji:click', async (event, doubleClick) => {
