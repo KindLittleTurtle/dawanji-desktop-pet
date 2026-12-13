@@ -46,6 +46,7 @@ const model = createServer(async (request, response) => {
     result.text = ['朵朵，今天想排哪支舞？','我想试试水波舞，跳跳能陪我练吗？','当然！我来数拍，你先转一圈。','那就说好啦，最后一起挥手！'][context.discussion.index];
     result.action = ['think', 'jump', 'groove', 'wave'][context.discussion.index];
   } else if (context.roster) {
+    result.text = '**桌宠**收到啦。';
     result.action = context.speaker === '跳跳公主' ? 'spin' : 'laugh';
   }
   const latestUserMessage = context.history?.split('\n').filter((line) => line.startsWith('用户：')).at(-1) || '';
@@ -58,7 +59,8 @@ const model = createServer(async (request, response) => {
     result.memory = ['喜欢热可可'];
   }
   const output_text = context.gesture?.includes('摸了摸你的头') ? `{"text":"${bubbleText}","action":"` : JSON.stringify(result);
-  response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ output_text }));
+  const output = body.reasoning ? [{ type: 'reasoning', summary: [{ text: '**检查请求****整理回复**' }] }] : [];
+  response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ output_text, output }));
 });
 
 async function listen(server) {
@@ -408,7 +410,8 @@ try {
   assert.match(bodies[0].instructions, /小顾/);
   await chat("window.petApp.sendChatMessage('夕阳红组合是谁？')");
   assert.match(bodies.at(-1).instructions, /发财和燃仔搭档/);
-  await until(() => chat("Boolean(document.querySelector('#messages .assistant strong'))"), '办公回复 Markdown');
+  await until(() => chat("Boolean(document.querySelector('#messages .assistant .bubble > p > strong'))"), '办公回复 Markdown');
+  await until(() => chat("[...document.querySelectorAll('#messages .msg.assistant')].at(-1)?.querySelectorAll('details:not([open]) p > strong').length === 2"), '单聊折叠摘要分段加粗');
   await chat("window.petApp.sendChatMessage('我喜欢热可可')");
   const singleBubble = await view('speech', '云朵');
   await until(() => singleBubble("document.getElementById('speechText')?.textContent === '我记住啦'"), '单聊无动作也显示气泡');
@@ -515,6 +518,8 @@ try {
   await Promise.all([watchPaint(jump), watchPaint(cloud)]);
   await panel.click('#send');
   await until(() => panel("document.querySelectorAll('#messages .message').length === 3"), '群聊收到两条回复');
+  assert.equal(await panel("document.querySelectorAll('#messages .pet .text strong').length"), 2);
+  assert.equal(await panel("document.querySelectorAll('#messages .pet details:not([open]) p > strong').length"), 4);
   await Promise.all([checkPaint(jump, '普通群聊 跳跳', ['spin']), checkPaint(cloud, '普通群聊 云朵', ['laugh'])]);
   await delay(520);
   await Promise.all([jump.capture('群聊-跳跳半转身.png'), cloud.capture('群聊-云朵笑.png')]);

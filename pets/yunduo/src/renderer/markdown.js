@@ -41,13 +41,18 @@
     if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
   }
 
-  function render(element, source) {
+  const rendered = new WeakMap();
+  function render(element, source, reasoning = false) {
+    if (rendered.has(element) && rendered.get(element) === source) return;
+    rendered.set(element, source);
+    element.classList.add('markdown');
     element.textContent = '';
     const lines = String(source || '').replace(/\r\n?/g, '\n').split('\n');
     let list = null;
     let fence = null;
     const closeFence = () => {
       if (fence) {
+        fence.code.textContent = fence.lines.join('\n');
         element.appendChild(fence.pre);
         fence = null;
       }
@@ -56,7 +61,7 @@
       const marks = /^\s*```([\w#+.-]*)\s*$/.exec(line);
       if (fence) {
         if (marks) closeFence();
-        else fence.code.textContent += `${line}\n`;
+        else fence.lines.push(line);
         continue;
       }
       if (marks) {
@@ -65,7 +70,7 @@
         const code = document.createElement('code');
         if (marks[1]) code.dataset.lang = marks[1];
         pre.appendChild(code);
-        fence = { pre, code };
+        fence = { pre, code, lines: [] };
         continue;
       }
       if (!line.trim()) {
@@ -94,12 +99,19 @@
         element.appendChild(title);
         continue;
       }
-      const paragraph = document.createElement('p');
-      appendInline(paragraph, line);
-      element.appendChild(paragraph);
+      // Some gateways concatenate multiple bold-only summary titles without
+      // separators. Keep literal stars in code and ordinary dialogue intact.
+      const paragraphs = reasoning && /^\s*(?:\*\*[^*]+\*\*){2,}\s*$/.test(line)
+        ? line.match(/\*\*[^*]+\*\*/g) : [line];
+      for (const part of paragraphs) {
+        const paragraph = document.createElement('p');
+        appendInline(paragraph, part);
+        element.appendChild(paragraph);
+      }
     }
     closeFence();
   }
 
   window.renderMarkdown = render;
+  window.renderReasoning = (element, source) => render(element, source, true);
 })();

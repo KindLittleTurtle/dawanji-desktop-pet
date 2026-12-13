@@ -225,7 +225,8 @@ function openControl(selectedId, page) {
     control.removeMenu();
     control.on('focus', () => { if (groupPage) chatStarted(); });
     if (page === 'group') control.webContents.once('did-finish-load', () => control.webContents.send('dawanji:show-group'));
-    control.loadFile(path.join(__dirname, 'index.html'));
+    control.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    control.loadFile(path.join(__dirname, 'index.html'), { query: { ui: app.isPackaged ? 'shared' : 'source' } });
     control.on('close', (event) => {
       group.stopDiscussion();
       if (stopping) return;
@@ -832,6 +833,7 @@ function chatView(pet) {
 }
 
 ipcMain.handle('tool:request', (event, command, payload) => {
+  if (command === 'link' && event.sender === control?.webContents) return PetServices.openLink(payload);
   const handlers = new Map([
     ['settings', [['get', (pet) => pet.services.view()],
       ['save', (pet) => {
@@ -857,7 +859,7 @@ ipcMain.handle('tool:request', (event, command, payload) => {
     ['chat', [['get', chatView], ['history', (pet) => pet.services.history()],
       ['send', (pet) => { chatStarted(true); return pet.services.chat(payload); }], ['clear', (pet) => pet.services.clearChat()],
       ['file', (pet) => readAttachment(payload, pet.services.runtime().limits.supportsImages)],
-      ['output', (pet) => pet.services.openOutput(payload)], ['link', (pet) => pet.services.openLink(payload)]]],
+      ['output', (pet) => pet.services.openOutput(payload)], ['link', () => PetServices.openLink(payload)]]],
     ['schedule', [['list', (pet) => pet.services.schedule.list()], ['actions', actionChoices],
       ['create', (pet) => pet.services.schedule.create({ ...payload, action: pet.services.validAction(payload?.action) })],
       ['cancel', (pet) => pet.services.schedule.cancel(payload)]]],

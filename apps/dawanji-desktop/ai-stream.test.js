@@ -16,6 +16,16 @@ const frame = value => 'data: ' + JSON.stringify(value) + '\r\n\r\n';
 const delta = text => frame({ type: 'response.output_text.delta', delta: text });
 const completed = frame({ type: 'response.completed', response: { status: 'completed' } });
 
+test('reasoning keeps titles on separate lines without breaking deltas inside a word', async () => {
+  const part = (item_id, summary_index, delta) => frame({
+    type: 'response.reasoning_summary_text.delta', item_id, summary_index, delta,
+  });
+  const stream = part('first', 0, '**标题') + part('first', 0, '一**') +
+    part('first', 1, '**标题二**') + part('next', 0, '第三段') + delta('{"text":"收到"}') + completed;
+  const result = await createChatInteraction({ ...config, fetchImpl: async () => new Response(stream, { headers }) });
+  assert.equal(result.reasoning, '**标题一**\n**标题二**\n第三段');
+});
+
 test('reasoning and search events keep a long chat alive without entering text or tool arguments', async () => {
   const output = { text: '好呀', action: 'wave', tool: { name: 'create_note', arguments: { content: '桌宠' } } };
   const chunks = [

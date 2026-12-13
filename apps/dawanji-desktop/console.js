@@ -1,3 +1,6 @@
+const sourceUI = new URLSearchParams(location.search).get('ui') === 'source';
+await import(sourceUI ? '../../pets/yunduo/src/renderer/markdown.js' : './shared-ui/markdown.js');
+
 const consolePage = document.getElementById('consolePage');
 const chatPage = document.getElementById('chatPage');
 const openConsole = document.getElementById('openConsole');
@@ -178,6 +181,13 @@ document.getElementById('walkOnce').addEventListener('click', async () => {
   if (started === false) status('角色正在忙或没有足够的移动空间。');
 });
 
+messages.addEventListener('click', event => {
+  const link = event.target.closest('a');
+  if (!link) return;
+  event.preventDefault();
+  act(() => window.petApp.openChatLink(link.href));
+});
+
 function messageRow(item) {
   const row = element('div', '', `message ${item.role}`);
   const body = element('div', '', 'message-body');
@@ -185,7 +195,10 @@ function messageRow(item) {
     row.append(avatarOf(item.name, cards.get(item.petId)?.avatar));
     body.append(element('strong', item.name));
   }
-  body.append(element('span', item.text, 'text'));
+  const text = element('div', '', 'text');
+  if (item.role === 'pet') window.renderMarkdown(text, item.text);
+  else text.textContent = item.text;
+  body.append(text);
   row.append(body);
   if (item.reasoning) showReasoning(row, item.reasoning);
   for (const args of item.searches || []) {
@@ -203,7 +216,7 @@ function showReasoning(row, text) {
     details.append(element('summary', '推理内容'), element('div'));
     row.querySelector('.text').before(details);
   }
-  details.lastChild.textContent = text;
+  window.renderReasoning(details.lastChild, text);
 }
 
 window.pets.onGroupPreview(part => {
@@ -216,7 +229,7 @@ window.pets.onGroupPreview(part => {
     previewRow.classList.add('streaming');
     messages.append(previewRow);
   }
-  previewRow.querySelector('.text').textContent = part.text || '正在思考…';
+  window.renderMarkdown(previewRow.querySelector('.text'), part.text || '正在思考…');
   if (part.reasoning) showReasoning(previewRow, part.reasoning);
   if (atEnd) messages.scrollTop = messages.scrollHeight;
 });

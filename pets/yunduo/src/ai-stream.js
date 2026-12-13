@@ -53,6 +53,7 @@ async function readStream(body, onActivity, onPreview) {
   let id = '';
   let text = '';
   let summary = '';
+  let summaryPart;
   let lastPreview = 0;
   let previousText = '';
   let previousSummary = '';
@@ -84,6 +85,9 @@ async function readStream(body, onActivity, onPreview) {
     if (type === 'response.completed') return complete(event.response);
     if (type === 'response.output_item.done' && event.item?.type === 'web_search_call') searches.push(event.item);
     if (type === 'response.reasoning_summary_text.delta' && typeof event.delta === 'string') {
+      const part = JSON.stringify([event.item_id ?? event.output_index, event.summary_index]);
+      if (summary && summaryPart !== part) summary += '\n';
+      summaryPart = part;
       summary = (summary + event.delta).slice(0, 32768);
     }
     if (type === 'response.output_text.delta' && typeof event.delta === 'string') text += event.delta;

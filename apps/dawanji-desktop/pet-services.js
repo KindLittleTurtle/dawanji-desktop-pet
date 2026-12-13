@@ -198,7 +198,7 @@ class PetServices {
     return executeOfficeTool(tool, {
       desktopRoot: path.dirname(this.officeRoot), outputFolder: path.basename(this.officeRoot), draftName: '桌宠草稿',
       openPath: (target) => shell.openPath(target), showItemInFolder: (target) => shell.showItemInFolder(target),
-      openUrl: (url) => this.openLink(url),
+      openUrl: (url) => PetServices.openLink(url),
       scheduleReminder: (minutes, title) => this.schedule.create({ title, scheduledAt: new Date(Date.now() + minutes * 60_000), action: this.validAction('wave') }),
     });
   }
@@ -209,7 +209,7 @@ class PetServices {
     return shell.showItemInFolder(item);
   }
 
-  openLink(target) {
+  static openLink(target) {
     const url = new URL(target);
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('只允许打开普通网页链接');
     return shell.openExternal(url.href);

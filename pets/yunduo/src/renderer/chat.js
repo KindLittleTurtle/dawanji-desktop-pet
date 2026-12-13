@@ -15,12 +15,13 @@ let sending = false;
 let previewRow;
 let characterName = '云朵';
 
-function detailBlock(title, value) {
+function detailBlock(title, value, render) {
   const details = document.createElement('details');
   const summary = document.createElement('summary');
   summary.textContent = title;
   const content = document.createElement('div');
-  content.textContent = value;
+  if (render) render(content, value);
+  else content.textContent = value;
   details.append(summary, content);
   return details;
 }
@@ -32,7 +33,7 @@ function addMessage(role, text, attachments = [], reasoning = '') {
   bubble.className = 'bubble';
   if (role === 'assistant') window.renderMarkdown(bubble, text);
   else bubble.textContent = text;
-  if (reasoning) bubble.prepend(detailBlock('推理内容', reasoning));
+  if (reasoning) bubble.prepend(detailBlock('推理内容', reasoning, window.renderReasoning));
   for (const item of attachments) {
     const label = document.createElement('div');
     label.textContent = `${item.kind === 'image' ? '图片' : '文件'} · ${item.name}`;
@@ -87,14 +88,14 @@ window.petApp.onChatPreview(part => {
     previewRow.className = 'msg assistant streaming';
     const bubble = document.createElement('div');
     bubble.className = 'bubble';
-    bubble.append(document.createElement('span'));
+    bubble.append(document.createElement('div'));
     previewRow.replaceChildren(bubble);
   }
   const bubble = previewRow.firstChild;
-  bubble.lastChild.textContent = part.text || `${characterName}正在想…`;
+  window.renderMarkdown(bubble.lastChild, part.text || `${characterName}正在想…`);
   if (part.reasoning) {
-    if (!bubble.querySelector('details')) bubble.prepend(detailBlock('推理内容', part.reasoning));
-    else bubble.firstChild.lastChild.textContent = part.reasoning;
+    if (!bubble.querySelector('details')) bubble.prepend(detailBlock('推理内容', part.reasoning, window.renderReasoning));
+    else window.renderReasoning(bubble.firstChild.lastChild, part.reasoning);
   }
   if (atEnd) messagesEl.scrollTop = messagesEl.scrollHeight;
 });

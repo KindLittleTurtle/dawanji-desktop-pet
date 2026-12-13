@@ -291,6 +291,21 @@ async function verifyStreaming(panel, cloud, group) {
   const { modelSettings } = require('./ai-runtime');
   const original = cloud.services.globalProvider;
   const requests = [];
+  const titles = '**Checking schedules****Considering available times**';
+  async function checkMarkdown(view, selector) {
+    const result = await view(`(() => {
+      const details = document.querySelector('${selector} details');
+      const headings = Array.from(details.querySelectorAll('p > strong'));
+      const collapsed = !details.open;
+      details.open = true;
+      const result = [collapsed, ...headings.map(n => n.textContent),
+        headings.length === 2 && headings[0].getBoundingClientRect().bottom <= headings[1].getBoundingClientRect().top,
+        headings.every(n => Number(getComputedStyle(n).fontWeight) >= 600)];
+      details.open = false;
+      return result;
+    })()`);
+    assert.deepEqual(result, [true, 'Checking schedules', 'Considering available times', true, true]);
+  }
   let finish;
   cloud.services.globalProvider = () => ({
     enabled: true, baseUrl: 'http://localhost', apiKey: 'fixture', model: 'test',
@@ -299,14 +314,14 @@ async function verifyStreaming(panel, cloud, group) {
       const body = JSON.parse(request.body);
       assert.equal(body.stream, true);
       requests.push(body);
-      if (requests.length === 2) return Response.json({ output_text: '{"text":"日程检查完毕"}' });
+      if (requests.length === 2) return Response.json({ output_text: '{"text":"**日程**检查完毕"}' });
       return new Response(new ReadableStream({ start(controller) {
         const send = (type, delta) => controller.enqueue(Buffer.from('data: ' + JSON.stringify({ type, delta }) + '\n\n'));
-        send('response.reasoning_summary_text.delta', '测试摘要');
-        send('response.output_text.delta', '{"text":"正在检查');
+        send('response.reasoning_summary_text.delta', titles);
+        send('response.output_text.delta', '{"text":"**正在检查**');
         finish = () => {
           send('response.output_text.delta', requests.length === 1
-            ? '日程","tool":{"name":"list_schedules","arguments":{"test":"参数标记"}}}'
+            ? '日程","tool":{"name":"list_schedules","arguments":{"test":"**参数标记**"}}}'
             : '完毕","action":"wave"}');
           send('response.completed');
           controller.close();
@@ -319,22 +334,26 @@ async function verifyStreaming(panel, cloud, group) {
     const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/chat.html?role=yunduo'));
     const chat = code => win.webContents.executeJavaScript(code);
     await chat("document.querySelector('#input').value='查看日程'; document.querySelector('#send').click()");
-    await until(() => chat("document.querySelector('.streaming .bubble > span')?.textContent === '正在检查'"), '单聊收到正文片段');
-    assert.ok(await chat("document.querySelector('.streaming details:not([open])')?.textContent.includes('测试摘要')"));
+    await until(() => chat("document.querySelector('.streaming .bubble > .markdown strong')?.textContent === '正在检查'"), '单聊流式正文加粗');
+    await checkMarkdown(chat, '.streaming');
     assert.equal(cloud.services.history().length, 0);
     finish();
-    await until(() => chat("document.querySelector('.tool details:not([open])')?.textContent.includes('参数标记')"), '工具参数默认折叠');
-    assert.doesNotMatch(requests[1].input, /参数标记|测试摘要/);
+    await until(() => chat("document.querySelector('.tool details:not([open])')?.textContent.includes('**参数标记**')"), '工具参数默认折叠并保留原始 JSON');
+    await checkMarkdown(chat, '.assistant:has(details)');
+    assert.equal(await chat("document.querySelector('.assistant .bubble > p > strong')?.textContent"), '日程');
+    assert.doesNotMatch(requests[1].input, /参数标记|Checking schedules/);
     assert.equal(cloud.speech.text, '日程检查完毕');
     assert.equal(await chat("document.querySelectorAll('.streaming').length"), 0);
     win.close();
     const count = group.messages.length;
     await panel("window.pets.send('测试流式群聊',['yunduo']); true");
-    await until(() => panel("document.querySelector('.streaming .text')?.textContent === '正在检查'"), '群聊收到正文片段');
+    await until(() => panel("document.querySelector('.streaming .text strong')?.textContent === '正在检查'"), '群聊流式正文加粗');
+    await checkMarkdown(panel, '.streaming');
     assert.equal(group.messages.length, count + 1);
     finish();
     await until(() => panel("!document.querySelector('.streaming') && document.querySelector('.message:last-child .text')?.textContent === '正在检查完毕'"), '群聊预览替换为最终回复');
-    assert.ok(await panel("document.querySelector('.message:last-child details:not([open])')?.textContent.includes('测试摘要')"));
+    await checkMarkdown(panel, '.message:last-child');
+    assert.equal(await panel("document.querySelector('.message:last-child .text strong')?.textContent"), '正在检查');
     assert.equal(group.messages.length, count + 2);
     assert.equal(cloud.speech.text, '正在检查完毕');
     await panel("window.pets.discuss('中断测试',['yunduo','tiaotiao'],1); true");
