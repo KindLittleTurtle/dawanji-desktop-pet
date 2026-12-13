@@ -464,15 +464,18 @@ function changePet(id, input) {
   return snapshot();
 }
 
-function playAction(id, action, source = 'manual', speech = '', movement = null) {
+const PAT_MS = 1100;
+function playAction(id, action, source = 'manual', speech = '', { movement, pats = 0 } = {}) {
   const pet = pets.get(id);
   if (!pet || !Object.hasOwn(pet.info.actions, action) || !pet.visible || !pet.ready) return false;
+  if (pet.touchRequest) cancelTouch(pet);
   if (!movement) stopWalk(pet);
   const token = ++serial;
   pet.pending = ['proactive', 'idle'].includes(source) ? { token, action } : null;
   if (speech) showBubble(pet, speech, source);
   if (movement) movement.token = token;
-  pet.window.webContents.send('dawanji:action', { token, action, flip: movement?.plan.dx < 0 });
+  const touch = action === 'pat' && pats ? { cycles: pats, cycleMs: PAT_MS } : undefined;
+  pet.window.webContents.send('dawanji:action', { token, action, flip: movement?.plan.dx < 0, touch });
   return true;
 }
 
@@ -552,7 +555,7 @@ async function startWalk(pet, manual) {
   walk.plan = chooseWalk({ bounds, area: screen.getDisplayMatching(bounds).workArea,
     actions: pet.info.actions, recent: pet.directions, suggestion });
   walk.say = suggestion?.say;
-  if (!walk.plan || !playAction(pet.info.id, walk.plan.action, 'proactive', '', walk)) {
+  if (!walk.plan || !playAction(pet.info.id, walk.plan.action, 'proactive', '', { movement: walk })) {
     stopWalk(pet);
     return false;
   }
@@ -879,15 +882,15 @@ ipcMain.on('dawanji:drag', (event, phase, position) => {
 ipcMain.on('dawanji:click', async (event, doubleClick) => {
   const pet = petFrom(event);
   if (!pet) return;
-  const action = pet.services.validAction(doubleClick ? 'jump' : 'pat');
-  playAction(pet.info.id, action, 'manual');
-  cancelTouch(pet);
+  const context = touchContext(doubleClick, pet.lastTouch);
+  const pats = doubleClick ? 2 : 1;
+  const action = pet.services.validAction('pat');
+  if (!playAction(pet.info.id, action, 'manual', '', { pats })) return;
   if (group.busy || pet.services.busy || !pet.visible) return;
   const request = new AbortController();
   pet.touchRequest = request;
   const config = pet.services.runtime();
-  const context = touchContext(doubleClick, pet.lastTouch);
-  pet.lastTouch = { event: context.event, at: Date.now(), count: context.count };
+  pet.lastTouch = { gesture: context.gesture, at: Date.now() };
   pet.lastAiAt = Date.now();
   let response;
   const timer = setTimeout(() => request.abort(), 6500);
@@ -895,19 +898,23 @@ ipcMain.on('dawanji:click', async (event, doubleClick) => {
     if (config.enabled && config.apiKey && config.model) {
       response = await modelReply(pet.info, { ...context, userName: config.userName },
         { ...config, cancelSignal: request.signal }, 'touch');
-      if (response.action) await new Promise(resolve => setTimeout(resolve, Math.max(0, 650 - (Date.now() - pet.lastTouch.at))));
     }
   } catch { /* Use the matching local reaction on a timeout or service error. */ }
   finally { clearTimeout(timer); }
   if (pet.touchRequest !== request) return;
-  pet.touchRequest = null;
-  if (stopping || !pet.visible || pet.drag || pets.get(pet.info.id) !== pet) return;
+  if (stopping || !pet.visible || pet.drag || pets.get(pet.info.id) !== pet) return cancelTouch(pet);
   const line = response?.text || touchFallback(pet.info.id, doubleClick, pet.lastTouchLine);
   pet.lastTouchLine = line;
   pet.lastTouch.text = line;
-  if (response?.action && !['idle', 'drag', action].includes(response.action)) {
-    playAction(pet.info.id, response.action, 'proactive', line);
-  } else showBubble(pet, line, 'proactive');
+  showBubble(pet, line, 'proactive');
+  // Let the bubble appear immediately. Keep automatic actions and AI expressions
+  // from interrupting the second pat, including when the reply is offline.
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, pats * PAT_MS + 100 - (Date.now() - pet.lastTouch.at))));
+  if (pet.touchRequest !== request) return;
+  pet.touchRequest = null;
+  if (response?.action && !stopping && !pet.drag && pets.get(pet.info.id) === pet) {
+    playAction(pet.info.id, response.action, 'proactive');
+  }
 });
 ipcMain.on('dawanji:open-controls', (event) => {
   const pet = petFrom(event);

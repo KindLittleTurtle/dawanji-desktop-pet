@@ -102,23 +102,38 @@ test('old default migrates to standalone repository, disabled and custom choices
   for (const own of ['', 'fixture/custom']) assert.equal(migrateUpdateRepo(own), own);
 });
 
-test('touch replies describe a pat or hop, remember recent gestures, and vary without AI', async () => {
+test('touch sends a natural gesture, never a mouse event or counter, and preserves recent context', async () => {
   const { touchContext, touchFallback } = require('./group');
-  const last = { event:'click', count:1, text:'小花要歪了', at: 200 };
-  assert.equal(touchContext(false, last, 300).count, 2);
+  const last = { ...touchContext(true), text:'小花要歪了', at: 200 };
+  assert.deepEqual(touchContext(false, last, 300).previous, { gesture:'你刚刚被用户轻轻摸了两次头', text:last.text });
   assert.equal(touchContext(true, last, 50000).previous, undefined);
   for (const double of [false,true]) {
     const ctx = touchContext(double, last, 400);
-    await modelReply(catalog.tiaotiao, ctx, {baseUrl:'http://localhost', fetchImpl:async (_, request) => {
+    const reply = await modelReply(catalog.tiaotiao, ctx, {baseUrl:'http://localhost', fetchImpl:async (_, request) => {
       const body = JSON.parse(request.body);
-      assert.match(body.instructions, double ? /蹦起来落地/ : /摸了摸你的头/);
-      assert.equal(JSON.parse(body.input).previous.text, last.text);
-      return Response.json({output_text:'{"text":"我站稳啦","action":null}'});
+      const input = JSON.parse(body.input);
+      assert.match(input.gesture, double ? /摸了两次头/ : /摸了摸你的头/);
+      assert.doesNotMatch(body.input, /click|双击|单击|count|pats|起跳/);
+      assert.match(body.instructions, /不要复述动作/);
+      assert.equal(input.previous.text, last.text);
+      return Response.json({output_text:'{"text":"唔，别停嘛。","action":"jump"}'});
     }}, 'touch');
+    assert.deepEqual(reply, { text: '唔，别停嘛。', action: null });
     for (const id of ['tiaotiao','yunduo','sample']) {
       const line = touchFallback(id, double);
+      assert.doesNotMatch(line, /双击|单击|起跳|落地|两次|两下/);
       assert.notEqual(line, touchFallback(id, double, line));
     }
+  }
+});
+
+test('a touch never displays a mouse report or counted narration, without changing chat', async () => {
+  const { touchContext } = require('./group');
+  for (const text of ['双击了两次，嘿嘿！', '你摸了我两下。', '你刚刚被用户轻轻摸了两次头']) {
+    const config = {baseUrl:'http://localhost', fetchImpl: async () =>
+      Response.json({output_text: JSON.stringify({text,action:'jump'})})};
+    assert.deepEqual(await modelReply(catalog.yunduo, touchContext(true), config, 'touch'), { text:'', action:null });
+    assert.deepEqual(await modelReply(catalog.yunduo, {messages:[]}, config), {text,action:'jump'});
   }
 });
 

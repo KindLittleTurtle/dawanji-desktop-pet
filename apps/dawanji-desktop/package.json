@@ -1,6 +1,6 @@
 {
   "name": "dawanji-desktop",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "支持多个大湾鸡形象的桌宠软件。",
   "author": "KindLittleTurtle",
   "homepage": "https://github.com/KindLittleTurtle/dawanji-desktop-pet",
@@ -19,7 +19,7 @@
     "productName": "大湾鸡桌宠",
     "electronVersion": "37.10.3",
     "artifactName": "DawanjiDesktop-${version}-${os}-${arch}.${ext}",
-    "directories": { "output": "../../dist/dawanji-desktop-1.1.0" },
+    "directories": { "output": "../../dist/dawanji-desktop-1.1.1" },
     "asar": true,
     "files": [
       "main.js", "preload.js", "profile.js", "catalog.js", "ai-runtime.js", "group.js", "walk.js", "console.js", "pet.js", "pet-services.js", "program-updater.js",

@@ -21,7 +21,8 @@ const bodies = [];
 let holdSecondTurn = false;
 let pendingTurn = false;
 let turnCancelled = false;
-const bubbleText = '这么晚还没歇呀？跳跳用小碎步过来看一眼～';
+const bubbleText = '嘿嘿，再往左一点点～';
+const patReply = '对，就是这里！小花都要歪啦～';
 
 const model = createServer(async (request, response) => {
   let data = '';
@@ -33,7 +34,7 @@ const model = createServer(async (request, response) => {
   requests.push(context);
   bodies.push(body);
   let result = { text: '桌宠收到啦。', action: 'wave' };
-  if (context.event === 'double-click') result = {text:'咚咚两拍，跳跳落地啦！',action:null};
+  if (context.event === 'pat') result = {text:context.previous ? patReply : '朵朵也蹭蹭你的手心。',action:'jump'};
   if (context.discussion) {
     if (holdSecondTurn && context.discussion.index === 1) {
       pendingTurn = true;
@@ -54,7 +55,7 @@ const model = createServer(async (request, response) => {
     result.action = null;
     result.memory = ['喜欢热可可'];
   }
-  const output_text = context.event === 'click' ? `{"text":"${bubbleText}","action":"` : JSON.stringify(result);
+  const output_text = context.gesture?.includes('摸了摸你的头') ? `{"text":"${bubbleText}","action":"` : JSON.stringify(result);
   response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ output_text }));
 });
 
@@ -391,27 +392,59 @@ try {
   const gallery = await view('gallery', '跳跳公主');
   await until(() => gallery("document.querySelectorAll('#gallery button').length === 24"), '动作画廊');
 
-  await jump.click('#stage');
+  async function beginPat(pet, times) {
+    await watchPaint(pet);
+    await pet(`(() => {
+      const ctx = document.getElementById('stage').getContext('2d');
+      const draw = ctx.drawImage;
+      window.columns = [];
+      ctx.drawImage = function(...args) {
+        queueMicrotask(() => {
+          if (this.canvas.dataset.action === 'pat') window.columns.push(args[1] / args[3]);
+        });
+        return draw.apply(this, args);
+      };
+      window.restoreDraw = () => { ctx.drawImage = draw; };
+    })()`);
+    const before = requests.length;
+    for (let i = 0; i < times; i++) await pet.click('#stage');
+    await until(() => requests.length > before, '摸头触发一次模型请求');
+    const input = requests[before];
+    assert.equal(input.event, 'pat');
+    assert.match(input.gesture, times === 2 ? /摸了两次头/ : /摸了摸你的头/);
+    assert.doesNotMatch(JSON.stringify(input), /click|双击|单击|起跳|pats|count/);
+    return async () => {
+      await until(() => pet("window.paintedFrames.has('pat') && document.querySelector('canvas').dataset.action === 'idle'"), '摸头返回待机');
+      const cols = await pet('window.restoreDraw(); window.columns');
+      // Each complete cycle traverses the 24-frame strip from left to right.
+      const cycles = cols.filter((c,i) => c >= 19 && cols[i-1] < 19).length;
+      assert.equal(cycles, times, JSON.stringify(cols));
+      assert.equal(requests.length, before+1, '连续摸头只发一次请求');
+      await checkPaint(pet, times === 1 ? '单击摸头' : '双击连续摸头', ['pat']);
+    };
+  }
+  const checkSingle = await beginPat(jump, 1);
   const bubble = await view('speech', '跳跳公主');
   await until(() => bubble(`document.getElementById('speech')?.hidden === false && document.getElementById('speaker')?.textContent === '跳跳公主' && document.getElementById('speechText')?.textContent === ${JSON.stringify(bubbleText)}`), '独立气泡显示角色名及点击回复');
   assert.equal(await bubble("document.getElementById('speechText').textContent"), bubbleText);
   assert.match(requests.at(-1).gesture, /摸了摸你的头/);
   await bubble.capture('跳跳公主气泡.png');
-  await until(() => jump("document.querySelector('canvas').dataset.action !== 'idle'"), '跳跳绘制主动动作');
+  await checkSingle();
   await bubble("setTimeout(() => document.getElementById('speech').click(), 0); true");
   await until(() => otherChat("window.petApp.getChatHistory().then(rows => rows.some(item=>item.source==='speech'))"), '点击气泡继续跳跳单聊');
   assert.equal(await otherChat("window.petApp.getChatHistory().then(rows => rows.find(item=>item.source==='speech').text)"), bubbleText);
   await otherChat("window.petApp.sendChatMessage('接着聊吧')");
   assert.equal(bodies.at(-1).max_output_tokens, 393216);
   assert.ok(requests.at(-1).history.includes(bubbleText));
-  await jump.click('#stage');
-  await jump.click('#stage');
-  await until(() => requests.at(-1).event === 'double-click', '双击独立发送起跳事件');
-  assert.match(requests.at(-1).gesture, /蹦起来/);
+  const checkDouble = await beginPat(jump, 2);
   assert.equal(requests.at(-1).previous.text, bubbleText);
-  const hopBubble = await view('speech', '跳跳公主');
-  await until(() => hopBubble("document.getElementById('speechText')?.textContent.includes('咚咚两拍')"), '双击不复用模板');
-  await hopBubble.capture('双击气泡.png');
+  const patBubble = await view('speech', '跳跳公主');
+  await until(() => patBubble(`document.getElementById('speechText')?.textContent === ${JSON.stringify(patReply)}`), '摸头气泡接住上次回应');
+  await patBubble.capture('双击气泡.png');
+  await checkDouble();
+  const checkCloud = await beginPat(cloud, 2);
+  assert.equal(requests.at(-1).previous, undefined, '不混用另一角色的触碰记录');
+  await checkCloud();
 
   await panel.focus();
   assert.equal(await cloud("Boolean(document.getElementById('peer'))"), false);
