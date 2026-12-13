@@ -8,7 +8,7 @@
   "main": "main.js",
   "scripts": {
     "start": "node run.js",
-    "test": "node --test group.test.js",
+    "test": "node --test group.test.js ai-stream.test.js",
     "smoke": "node run.js --smoke",
     "dist:win": "node build-win.js",
     "dist:mac": "node ../../pets/tiaotiao/node_modules/electron-builder/cli.js --mac dmg zip --publish never",
@@ -72,6 +72,7 @@
         "to": "shared-ai",
         "filter": [
           "ai-interaction.js",
+          "ai-stream.js",
           "reply.js",
           "role-context.js",
           "model-settings.js",

@@ -46,7 +46,7 @@ function matchingPath(root, requested) {
 }
 
 class PetServices {
-  constructor(pet, dataDirectory, saved, { preferencesChanged, chatChanged, globalProvider, playChatAction, category, officeRoot, recentActions }) {
+  constructor(pet, dataDirectory, saved, { preferencesChanged, chatChanged, chatPreview, globalProvider, playChatAction, category, officeRoot, recentActions }) {
     this.pet = pet;
     this.directory = path.join(dataDirectory, 'roles', pet.id);
     this.preferences = preferences.maintain(preferences.load(this.directory));
@@ -58,6 +58,7 @@ class PetServices {
     this.busy = false;
     this.preferencesChanged = preferencesChanged;
     this.chatChanged = chatChanged;
+    this.chatPreview = chatPreview;
     this.globalProvider = globalProvider;
     this.playChatAction = playChatAction;
     this.category = category;
@@ -130,17 +131,23 @@ class PetServices {
     const user = { role: 'user', text, attachments };
     const working = [...this.memory, user].slice(-32);
     const toolResults = [];
+    const summaries = [];
     try {
       let result = { text: this.pet.demo.text, action: this.pet.demo.action };
       if (config.enabled && config.apiKey && config.model) {
         for (let round = 0; round < 3; round++) {
           result = await createChatInteraction({ ...config, profile: this.pet.profile,
+            onPreview: part => this.chatPreview({ ...part, reasoning: [...summaries, part.reasoning].filter(Boolean).join('\n\n') }),
             context: this.context(config), allowedActions: this.actions(), history: working });
+          if (result.reasoning) summaries.push(result.reasoning);
+          for (const args of result.searches) {
+            toolResults.push({ message: '联网搜索', tool: { name: 'web_search', arguments: args } });
+          }
           if (!result.tool) break;
           let output;
           try { output = await this.officeTool(result.tool, text); }
           catch (error) { output = { ok: false, message: error.message }; }
-          toolResults.push(output);
+          toolResults.push({ ...output, tool: result.tool });
           // The model can refer to the result. Keep absolute local paths on the device.
           const { path: localPath, ...portable } = output;
           working.push({ role: 'assistant', text: result.text, tool: { name: result.tool.name } },
@@ -151,9 +158,9 @@ class PetServices {
       result = actionReply(result, this.actions());
       const remembered = attachments.length ? [] : preferences.merge(this.preferences, result.memory || []);
       if (remembered.length) this.writePreferences();
-      const assistant = { role: 'assistant', text: result.text, toolResults, remembered };
+      const assistant = { role: 'assistant', text: result.text, toolResults, remembered, reasoning: summaries.join('\n\n') };
       this.messages = [...this.messages, user, assistant].slice(-24);
-      this.memory = [...working, assistant].slice(-32);
+      this.memory = [...working, { role: 'assistant', text: result.text }].slice(-32);
       this.chatChanged(this.history());
       this.playChatAction(result.action && Object.hasOwn(this.pet.actions, result.action) ? result.action : null, result.text);
       return { message: assistant, history: this.history() };

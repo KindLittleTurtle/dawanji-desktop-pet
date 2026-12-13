@@ -12,15 +12,27 @@ const attachmentList = document.getElementById('attachments');
 const imageButton = document.getElementById('pickImages');
 let pendingAttachments = [];
 let sending = false;
+let previewRow;
 let characterName = '云朵';
 
-function addMessage(role, text, attachments = []) {
+function detailBlock(title, value) {
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = title;
+  const content = document.createElement('div');
+  content.textContent = value;
+  details.append(summary, content);
+  return details;
+}
+
+function addMessage(role, text, attachments = [], reasoning = '') {
   const row = document.createElement('div');
   row.className = `msg ${role}`;
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
   if (role === 'assistant') window.renderMarkdown(bubble, text);
   else bubble.textContent = text;
+  if (reasoning) bubble.prepend(detailBlock('推理内容', reasoning));
   for (const item of attachments) {
     const label = document.createElement('div');
     label.textContent = `${item.kind === 'image' ? '图片' : '文件'} · ${item.name}`;
@@ -36,6 +48,7 @@ function addToolResult(result) {
   const card = document.createElement('div');
   card.className = 'tool';
   card.textContent = result.message || '办公操作已完成';
+  if (result.tool) card.append(detailBlock(`工具参数 · ${result.tool.name}`, JSON.stringify(result.tool.arguments, null, 2)));
   if (result.path) {
     const line = document.createElement('div');
     line.textContent = result.path;
@@ -53,7 +66,7 @@ function addToolResult(result) {
 function paintHistory(history) {
   messagesEl.innerHTML = '';
   for (const item of history || []) {
-    addMessage(item.role, item.text, item.attachments);
+    addMessage(item.role, item.text, item.attachments, item.reasoning);
     for (const result of item.toolResults || []) addToolResult(result);
     if (item.remembered?.length) {
       const note = document.createElement('div');
@@ -67,6 +80,25 @@ function paintHistory(history) {
   }
 }
 
+window.petApp.onChatPreview(part => {
+  if (!sending || !previewRow) return;
+  const atEnd = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 64;
+  if (!previewRow.querySelector('.bubble')) {
+    previewRow.className = 'msg assistant streaming';
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.append(document.createElement('span'));
+    previewRow.replaceChildren(bubble);
+  }
+  const bubble = previewRow.firstChild;
+  bubble.lastChild.textContent = part.text || `${characterName}正在想…`;
+  if (part.reasoning) {
+    if (!bubble.querySelector('details')) bubble.prepend(detailBlock('推理内容', part.reasoning));
+    else bubble.firstChild.lastChild.textContent = part.reasoning;
+  }
+  if (atEnd) messagesEl.scrollTop = messagesEl.scrollHeight;
+});
+
 async function sendMessage() {
   const text = inputEl.value.trim();
   if (sending || (!text && !pendingAttachments.length)) return;
@@ -78,6 +110,7 @@ async function sendMessage() {
   sendBtn.disabled = true;
   addMessage('user', text, attachments);
   const typing = document.createElement('div');
+  previewRow = typing;
   typing.className = 'typing';
   typing.textContent = `${characterName}正在想…`;
   messagesEl.appendChild(typing);
@@ -92,6 +125,7 @@ async function sendMessage() {
     renderAttachments();
     addMessage('assistant', `这次没有接上：${error.message}`);
   } finally {
+    previewRow = null;
     sendBtn.disabled = false;
     sending = false;
     inputEl.focus();
@@ -192,7 +226,7 @@ messagesEl.addEventListener('click', (event) => {
 });
 
 window.petApp.getChatHistory().then(paintHistory);
-window.petApp.onChatHistoryUpdated(paintHistory);
+window.petApp.onChatHistoryUpdated(history => { if (!sending) paintHistory(history); });
 
 sendBtn.addEventListener('click', sendMessage);
 inputEl.addEventListener('keydown', (event) => {

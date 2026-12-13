@@ -4,6 +4,7 @@ const DEFAULT_MODEL = 'deepseek-flash';
 const MAX_SPEECH_CHARS = 90;
 const cloud = require('../assets/character.json');
 const { modelSettings, redactError } = require('./model-settings');
+const { readStream, reasoningFrom, searchActions } = require('./ai-stream');
 const { roleContext: selectNotes, tokenEstimate } = require('./role-context');
 
 function roleContext(profile, topic, budget, preferences, proactive) {
@@ -242,13 +243,28 @@ async function requestResponse({
   limits = modelSettings(),
   purpose = 'proactive',
   cancelSignal,
+  onPreview,
   fetchImpl = fetch,
-  timeoutMs = 30000
+  timeoutMs
 }) {
+  const conversation = purpose === 'chat' || purpose === 'group';
+  const reasoning = conversation && limits.supportsReasoning && limits.reasoningEffort !== 'none';
+  const idleMs = timeoutMs ?? (conversation ? (reasoning || limits.webSearch ? 180000 : 90000) : 30000);
   const controller = new AbortController();
   const signal = cancelSignal ? AbortSignal.any([controller.signal, cancelSignal]) : controller.signal;
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const call = async (style, withSearch) => {
+  let stage = '等待服务响应';
+  let timeoutMessage;
+  function expire(message) {
+    timeoutMessage = message;
+    controller.abort();
+  }
+  const timer = setTimeout(() => expire(`API 请求超时（${stage}，${idleMs / 1000} 秒未收到数据）`), idleMs);
+  // Heartbeats can keep a connection alive indefinitely. Limit the whole
+  // model call, including protocol negotiation, even while bytes arrive.
+  const deadline = conversation ? setTimeout(() => expire('API 请求超时（单次请求已达到 10 分钟上限）'), 600000) : null;
+  const activity = () => { if (conversation) timer.refresh(); };
+  const call = async (style, withSearch, stream, summary) => {
+    stage = '等待服务响应';
     const endpoint = normalizeBaseUrl(baseUrl, style);
     const chat = style === 'chat';
     const body = chat ? {
@@ -262,25 +278,64 @@ async function requestResponse({
       input: images.length ? [{ role: 'user', content: [
         { type: 'input_text', text: input }, ...images.map(image_url => ({ type: 'input_image', image_url }))
       ] }] : input,
-      ...(['chat', 'group'].includes(purpose) && limits.supportsReasoning && limits.reasoningEffort !== 'none'
-        ? { reasoning: { effort: limits.reasoningEffort } } : {}),
+      ...(reasoning ? { reasoning: { effort: limits.reasoningEffort, ...(summary ? { summary: 'auto' } : {}) } } : {}),
       ...(withSearch ? { tools: [{ type: 'web_search' }], tool_choice: 'auto' } : {}),
     };
+    if (stream) body.stream = true;
     const response = await fetchImpl(endpoint, {
       method: 'POST', signal,
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'User-Agent': 'yunduo-desktop-pet-ai' },
       body: JSON.stringify(body),
     });
-    return { response, endpoint, style, payload: await response.json().catch(() => ({})) };
+    activity();
+    const sse = response.ok && /text\/event-stream/i.test(response.headers?.get('content-type'));
+    stage = sse ? '接收流式回复' : '等待完整回复';
+    let payload;
+    if (sse) {
+      payload = await readStream(response.body, activity, onPreview);
+    } else {
+      try {
+        if (conversation && response.body?.pipeThrough) {
+          let json = '';
+          for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+            activity();
+            json += chunk;
+          }
+          payload = JSON.parse(json);
+        } else payload = await response.json();
+      }
+      catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        if (response.ok) throw new Error('API 未返回有效的 JSON，请检查接口协议。');
+        payload = {};
+      }
+    }
+    signal.throwIfAborted();
+    return { response, endpoint, style, payload, reasoning: reasoningFrom(payload), searches: searchActions(payload) };
+  };
+  const attempt = async (style, search) => {
+    let stream = conversation;
+    let summary = style === 'responses' && reasoning;
+    // Only drop an option after a parameter rejection. Never replay a
+    // successful HTTP response, even when its stream is interrupted.
+    while (true) {
+      const result = await call(style, search, stream, summary);
+      if (![400, 422].includes(result.response.status)) return result;
+      const error = result.payload?.error;
+      const detail = [error?.param, error?.message, result.payload?.message].join(' ');
+      if (summary && /summary|摘要/i.test(detail)) summary = false;
+      else if (stream && /\bstream(?:ing)?\b|流式/i.test(detail)) stream = false;
+      else if (search && purpose !== 'search-probe') search = false;
+      else return result;
+    }
   };
   try {
     const style = purpose === 'search-probe' ? 'responses' : limits.apiStyle === 'auto'
       ? (/\/chat\/completions\/?(?:\?|$)/i.test(baseUrl) ? 'chat' : 'responses') : limits.apiStyle;
-    const search = style === 'responses' && (purpose === 'search-probe' || (['chat', 'group'].includes(purpose) && limits.webSearch));
-    let result = await call(style, search);
-    if (purpose !== 'search-probe' && search && [400, 422].includes(result.response.status)) result = await call(style, false);
+    const search = style === 'responses' && (purpose === 'search-probe' || (conversation && limits.webSearch));
+    let result = await attempt(style, search);
     if (purpose !== 'search-probe' && limits.apiStyle === 'auto' && style === 'responses' && [404, 405].includes(result.response.status)) {
-      result = await call('chat', false);
+      result = await attempt('chat', false);
     }
     if (!result.response.ok) {
       const message = result.payload?.error?.message || result.payload?.message || '';
@@ -288,10 +343,12 @@ async function requestResponse({
     }
     return result;
   } catch (error) {
-    if (error.name === 'AbortError') throw new Error('API 请求超时');
+    if (cancelSignal?.aborted) throw new Error('API 请求已取消');
+    if (timeoutMessage) throw new Error(timeoutMessage);
     throw new Error(redactError(error, apiKey));
   } finally {
     clearTimeout(timer);
+    clearTimeout(deadline);
   }
 }
 
@@ -332,14 +389,15 @@ async function createChatInteraction({
   context,
   allowedActions,
   history = [],
+  onPreview,
   limits = modelSettings(),
   fetchImpl = fetch,
-  timeoutMs = 40000
+  timeoutMs
 }) {
   if (!apiKey) throw new Error('尚未配置 API Key');
   if (!model) throw new Error('尚未配置模型名');
   const prompt = buildChatPrompt(profile, context, allowedActions, history, limits);
-  const { payload, endpoint, style } = await requestResponse({
+  const { payload, endpoint, style, reasoning, searches } = await requestResponse({
     baseUrl,
     apiKey,
     model,
@@ -348,6 +406,7 @@ async function createChatInteraction({
     images: prompt.images,
     limits,
     purpose: 'chat',
+    onPreview,
     maxOutputTokens: prompt.maxOutputTokens,
     fetchImpl,
     timeoutMs
@@ -356,6 +415,7 @@ async function createChatInteraction({
   if (!rawText) throw new Error('API 没有返回文本内容');
   return {
     ...parseChatResponse(rawText, { allowedActions }),
+    reasoning, searches,
     endpoint, style,
     requestId: payload.id || ''
   };

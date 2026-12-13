@@ -282,6 +282,69 @@ async function verify(control, pets, charactersDirectory, group, trayIcon, tray,
   await panel("document.getElementById('message').value = '第三位也一起聊吧'; document.getElementById('composer').requestSubmit()");
   await until(() => panel("document.querySelector('#messages').textContent.includes('新角色在这里')"), '数据角色参加群聊');
   console.log('OK: tray icon, compact console, group draft and members, speech, group actions, role visibility, character reload');
+  await until(() => !group.busy, '上一轮群聊结束');
+  await verifyStreaming(panel, cloud, group);
+}
+
+async function verifyStreaming(panel, cloud, group) {
+  const { BrowserWindow } = require('electron');
+  const { modelSettings } = require('./ai-runtime');
+  const original = cloud.services.globalProvider;
+  const requests = [];
+  let finish;
+  cloud.services.globalProvider = () => ({
+    enabled: true, baseUrl: 'http://localhost', apiKey: 'fixture', model: 'test',
+    limits: modelSettings({ supportsReasoning: true, reasoningEffort: 'high' }),
+    fetchImpl: async (_, request) => {
+      const body = JSON.parse(request.body);
+      assert.equal(body.stream, true);
+      requests.push(body);
+      if (requests.length === 2) return Response.json({ output_text: '{"text":"日程检查完毕"}' });
+      return new Response(new ReadableStream({ start(controller) {
+        const send = (type, delta) => controller.enqueue(Buffer.from('data: ' + JSON.stringify({ type, delta }) + '\n\n'));
+        send('response.reasoning_summary_text.delta', '测试摘要');
+        send('response.output_text.delta', '{"text":"正在检查');
+        finish = () => {
+          send('response.output_text.delta', requests.length === 1
+            ? '日程","tool":{"name":"list_schedules","arguments":{"test":"参数标记"}}}'
+            : '完毕","action":"wave"}');
+          send('response.completed');
+          controller.close();
+        };
+      } }), { headers: { 'Content-Type': 'text/event-stream' } });
+    },
+  });
+  try {
+    await panel("window.pets.openTool('yunduo','chat')");
+    const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/chat.html?role=yunduo'));
+    const chat = code => win.webContents.executeJavaScript(code);
+    await chat("document.querySelector('#input').value='查看日程'; document.querySelector('#send').click()");
+    await until(() => chat("document.querySelector('.streaming .bubble > span')?.textContent === '正在检查'"), '单聊收到正文片段');
+    assert.ok(await chat("document.querySelector('.streaming details:not([open])')?.textContent.includes('测试摘要')"));
+    assert.equal(cloud.services.history().length, 0);
+    finish();
+    await until(() => chat("document.querySelector('.tool details:not([open])')?.textContent.includes('参数标记')"), '工具参数默认折叠');
+    assert.doesNotMatch(requests[1].input, /参数标记|测试摘要/);
+    assert.equal(cloud.speech.text, '日程检查完毕');
+    assert.equal(await chat("document.querySelectorAll('.streaming').length"), 0);
+    win.close();
+    const count = group.messages.length;
+    await panel("window.pets.send('测试流式群聊',['yunduo']); true");
+    await until(() => panel("document.querySelector('.streaming .text')?.textContent === '正在检查'"), '群聊收到正文片段');
+    assert.equal(group.messages.length, count + 1);
+    finish();
+    await until(() => panel("!document.querySelector('.streaming') && document.querySelector('.message:last-child .text')?.textContent === '正在检查完毕'"), '群聊预览替换为最终回复');
+    assert.ok(await panel("document.querySelector('.message:last-child details:not([open])')?.textContent.includes('测试摘要')"));
+    assert.equal(group.messages.length, count + 2);
+    assert.equal(cloud.speech.text, '正在检查完毕');
+    await panel("window.pets.discuss('中断测试',['yunduo','tiaotiao'],1); true");
+    await until(() => panel("!!document.querySelector('.streaming')"), '桌宠对聊出现流式预览');
+    assert.equal(await panel('window.pets.stopDiscussion()'), true);
+    finish();
+    await until(() => panel("!document.querySelector('.streaming')"), '中止对聊移除临时内容');
+    assert.equal(group.messages.at(-1).text, '中断测试');
+    assert.equal(group.busy, false);
+  } finally { cloud.services.globalProvider = original; }
 }
 
 module.exports = { verify };

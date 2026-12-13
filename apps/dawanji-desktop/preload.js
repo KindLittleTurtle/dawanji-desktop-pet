@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('pets', {
   onShowGroup: (callback) => listen('dawanji:show-group', callback),
   groupPage: (active) => ipcRenderer.send('dawanji:group-page', active),
   onState: (callback) => listen('dawanji:state', callback),
+  onGroupPreview: (callback) => listen('dawanji:group-preview', callback),
   modify: (id, settings) => ipcRenderer.invoke('dawanji:pet', id, settings),
   play: (id, action) => ipcRenderer.invoke('dawanji:play', id, action),
   walk: (id) => ipcRenderer.invoke('dawanji:walk', id),
@@ -59,5 +60,6 @@ contextBridge.exposeInMainWorld('petApp', {
   onScheduleUpdated: (callback) => listen('tool:schedules', callback),
   onAiSettingsUpdated: (callback) => listen('tool:settings', callback),
   onChatHistoryUpdated: (callback) => listen('tool:history', callback),
+  onChatPreview: (callback) => listen('tool:preview', callback),
   onScaleChanged: (callback) => listen('tool:scale', callback),
 });

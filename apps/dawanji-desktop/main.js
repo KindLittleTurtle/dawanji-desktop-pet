@@ -113,7 +113,12 @@ const group = new PetGroup(catalog, {
   reply: (pet, context, cancelSignal) => {
     const config = pets.get(pet.id)?.services.runtime() || runtimeProvider();
     if (!config.apiKey || !config.model || config.enabled === false) return demoReply(pet, context);
-    return modelReply(pet, { ...context, userName: config.userName }, { ...config, cancelSignal });
+    const onPreview = (part) => {
+      if (!cancelSignal?.aborted && control && !control.isDestroyed()) {
+        control.webContents.send('dawanji:group-preview', { ...part, name: context.speaker, petId: pet.id });
+      }
+    };
+    return modelReply(pet, { ...context, userName: config.userName }, { ...config, cancelSignal, onPreview });
   },
   onChanged: () => publish(),
 });
@@ -405,6 +410,7 @@ function refreshCharacters() {
       recentActions: () => group.recentActions(info.id),
       preferencesChanged: () => sendToTools(info.id, 'tool:preferences', null, 'settings'),
       chatChanged: (value) => sendToTools(info.id, 'tool:history', value, 'chat'),
+      chatPreview: (value) => sendToTools(info.id, 'tool:preview', value, 'chat'),
       playChatAction: (action, text) => chatReply(info.id, action, text, 'chat'),
       category: () => lastCategory,
       officeRoot: process.env.DAWANJI_OFFICE_ROOT || app.getPath('desktop'),

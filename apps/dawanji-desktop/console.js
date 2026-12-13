@@ -24,6 +24,7 @@ let state;
 let selected;
 let detailsId;
 let messageSignature;
+let previewRow;
 
 function status(text) {
   document.getElementById(dialog.open ? 'settingsStatus' : 'status').textContent =
@@ -123,6 +124,7 @@ function paintChat() {
   progress.textContent = active ? `${active.index + 1}/${active.total} · ${active.name}`
     : !ready ? '选 2–8 位角色' : state.provider.hasKey && state.provider.enabled ? '' : '离线演示';
   discuss.title = active ? '停止后保留本次对话' : `每轮每位角色说一次，共 ${participants.length * Number(rounds.value)} 次回复`;
+  if (previewRow) return;
   if (state.messages.length) paintMessages();
   else {
     messageSignature = undefined;
@@ -176,27 +178,64 @@ document.getElementById('walkOnce').addEventListener('click', async () => {
   if (started === false) status('角色正在忙或没有足够的移动空间。');
 });
 
+function messageRow(item) {
+  const row = element('div', '', `message ${item.role}`);
+  const body = element('div', '', 'message-body');
+  if (item.role !== 'user') {
+    row.append(avatarOf(item.name, cards.get(item.petId)?.avatar));
+    body.append(element('strong', item.name));
+  }
+  body.append(element('span', item.text, 'text'));
+  row.append(body);
+  if (item.reasoning) showReasoning(row, item.reasoning);
+  for (const args of item.searches || []) {
+    const details = element('details');
+    details.append(element('summary', '工具参数 · 联网搜索'), element('div', JSON.stringify(args, null, 2)));
+    body.append(details);
+  }
+  return row;
+}
+
+function showReasoning(row, text) {
+  let details = row.querySelector('details');
+  if (!details) {
+    details = element('details');
+    details.append(element('summary', '推理内容'), element('div'));
+    row.querySelector('.text').before(details);
+  }
+  details.lastChild.textContent = text;
+}
+
+window.pets.onGroupPreview(part => {
+  if (!state?.busy) return;
+  const atEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
+  if (!previewRow) {
+    if (state.messages.length) paintMessages();
+    messages.querySelector('.empty-chat')?.remove();
+    previewRow = messageRow({ ...part, role: 'pet' });
+    previewRow.classList.add('streaming');
+    messages.append(previewRow);
+  }
+  previewRow.querySelector('.text').textContent = part.text || '正在思考…';
+  if (part.reasoning) showReasoning(previewRow, part.reasoning);
+  if (atEnd) messages.scrollTop = messages.scrollHeight;
+});
+
 function paintMessages() {
   const signature = JSON.stringify(state.messages);
   if (messageSignature === signature) return;
   messageSignature = signature;
   const atEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
   messages.replaceChildren();
-  for (const item of state.messages) {
-    const row = element('div', '', `message ${item.role}`);
-    const body = element('div', '', 'message-body');
-    if (item.role !== 'user') {
-      row.append(avatarOf(item.name, cards.get(item.petId)?.avatar));
-      body.append(element('strong', item.name));
-    }
-    body.append(element('span', item.text, 'text'));
-    row.append(body);
-    messages.append(row);
-  }
+  for (const item of state.messages) messages.append(messageRow(item));
   if (atEnd) messages.scrollTop = messages.scrollHeight;
 }
 
 function paint(next) {
+  if (previewRow && (!next.busy || JSON.stringify(next.messages) !== JSON.stringify(state.messages))) {
+    previewRow.remove();
+    previewRow = null;
+  }
   state = next;
   const listed = new Set(state.pets.map(({ id }) => id));
   for (const [id, entry] of cards) {

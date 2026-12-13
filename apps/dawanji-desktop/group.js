@@ -115,8 +115,11 @@ async function modelReply(pet, context, config, purpose = 'group') {
   }
   const input = JSON.stringify(data);
   if (tokenEstimate(input) > inputBudget) throw new Error('消息超出当前上下文，请提高上下文长度或减小最大输出。');
-  const result = await requestResponse({ ...config, instructions, input, purpose, limits, maxOutputTokens, timeoutMs: 40000 });
+  const result = await requestResponse({ ...config, instructions, input, purpose, limits, maxOutputTokens,
+    timeoutMs: group ? config.timeoutMs : 40000 });
   const reply = parseReply(outputTextFromPayload(result.payload), pet);
+  if (group && result.reasoning) reply.reasoning = result.reasoning;
+  if (group && result.searches.length) reply.searches = result.searches;
   if (purpose === 'touch') {
     // Ignore interaction reports from a model that echoes UI events. The caller has a per-role fallback.
     if (/双击|单击|鼠标|double[- ]?click|摸了(?:我|你的头|我的头)?(?:两|二|2)(?:次|下)/i.test(reply.text)) {
@@ -219,7 +222,9 @@ class PetGroup {
             activities,
           }, signal);
           if (signal?.aborted) break;
-          this.messages.push({ role: 'pet', petId: id, name: this.displayName(pet), text: result.text });
+          this.messages.push({ role: 'pet', petId: id, name: this.displayName(pet), text: result.text,
+            ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+            ...(result.searches ? { searches: result.searches } : {}) });
           onReply(id, result.action && Object.hasOwn(pet.actions, result.action) ? result.action : null, result.text);
         } catch (error) {
           if (signal?.aborted) break;
