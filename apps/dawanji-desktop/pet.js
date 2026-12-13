@@ -50,11 +50,10 @@ function step(now) {
     : action !== 'idle' && !clip.loop && !pointer?.dragging ? Math.min(elapsed, period) : elapsed % period;
   const frame = timeline.find(step => step.end > phase)?.frame ?? timeline.at(-1).frame;
   if (frame !== current.frame) {
-    const { w, h } = info.cell;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.save();
     if (Boolean(clip.mirror) !== current.flip) { ctx.translate(canvas.width, 0); ctx.scale(-1, 1); }
-    ctx.drawImage(image, frame * w, clip.row * h, w, h, 0, 0, canvas.width, canvas.height);
+    drawPetFrame(ctx, image, info, action, clip, frame, canvas.width, canvas.height);
     ctx.restore();
     current.frame = frame;
     canvas.dataset.action = action;

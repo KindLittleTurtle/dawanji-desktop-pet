@@ -18,6 +18,28 @@ test('both characters use their own assets and action allowlist', () => {
   assert.equal(parseReply('{"text":"转一圈","action":"spin"}', catalog.tiaotiao).action, 'spin');
 });
 
+test('the built-in side poses share a planted foot and a seamless collar at different scales', () => {
+  const draw = require('./pose');
+  const pet = catalog.tiaotiao;
+  for (const [action, sole] of [['run', 401], ['tiptoe', 396], ['sidestep', 391], ['idle'], ['spin']]) {
+    const clip = pet.actions[action];
+    for (const height of [66, 208, 260, 416]) {
+      const draws = [];
+      draw({ drawImage: (...args) => draws.push(args) }, null, pet, action, clip, 23, 384 * height / 416, height);
+      assert.equal(draws.length, sole ? 2 : 1);
+      if (!sole) continue;
+      const [upper, lower] = draws;
+      assert.equal(upper[1], 23 * 384);
+      assert.equal(upper[4], lower[2]);
+      assert.equal(upper[4] + lower[4], 416);
+      assert.equal(upper[6] + upper[8], lower[6]);
+      assert.ok(Number.isInteger(lower[6]));
+      const foot = lower[6] + (sole - lower[2]) * lower[8] / lower[4];
+      assert.ok(Math.abs(foot - 408 * height / 416) < 0.51);
+    }
+  }
+});
+
 test('a proactive action stays outside chat and is visible to the other character on the next turn', async () => {
   const calls = [];
   const group = new PetGroup(catalog, { reply: async (pet, context) => {
@@ -115,6 +137,8 @@ test('touch sends a natural gesture, never a mouse event or counter, and preserv
       assert.match(input.gesture, double ? /摸了两次头/ : /摸了摸你的头/);
       assert.doesNotMatch(body.input, /click|双击|单击|count|pats|起跳/);
       assert.match(body.instructions, /不要复述动作/);
+      assert.match(body.instructions, /留意身边的人/);
+      assert.match(body.instructions, /接着上句玩笑/);
       assert.equal(input.previous.text, last.text);
       return Response.json({output_text:'{"text":"唔，别停嘛。","action":"jump"}'});
     }}, 'touch');
@@ -179,11 +203,14 @@ test('editable built-in role packs are initialized once without replacing custom
     assert.equal(first.catalog[id].profile.persona, '');
   }
   const jump = path.join(library, 'tiaotiao');
+  assert.equal(first.catalog.tiaotiao.actions.run.fitSidePose, true);
+  await fs.copyFile(path.join(jump, 'assets/idle.webp'), path.join(jump, 'assets/run.webp'));
+  assert.equal(discoverCharacters(library).catalog.tiaotiao.actions.run.fitSidePose, false);
   const configPath = path.join(jump, 'character.json');
   const jumpConfig = JSON.parse(await fs.readFile(configPath, 'utf8'));
   const jsonPath = path.join(jump, 'persona.json');
   const notes = JSON.parse(await fs.readFile(jsonPath, 'utf8'));
-  assert.equal(notes.essentials.length, 31);
+  assert.deepEqual(notes.essentials, catalog.tiaotiao.profile.essentials);
   assert.equal(notes.topics.length, 27);
   notes.essentials[0] = '跳跳喜欢练习新舞步。';
   await fs.writeFile(jsonPath, JSON.stringify(notes));
@@ -430,10 +457,10 @@ test('4K requests select complete role-specific facts before general rosters', a
   const limits = modelSettings({ contextTokens: 4096, maxOutputTokens: 1000 });
   for (const [pet, question, expected] of [
     [catalog.tiaotiao, '跳跳，你和大盘关系怎么样？', /互相拆台/],
-    [catalog.tiaotiao, '上次你的直拍我拍糊了', /收住的时候我多停一拍/],
-    [catalog.tiaotiao, '怎么把大盘的灯灭了？', /灯是跳跳灭的/],
-    [catalog.tiaotiao, '我想安静一会儿，陪我', /把小碎步也收起来/],
-    [catalog.tiaotiao, '和街舞老师排齐舞时呢？', /你数一次，我跟你走/],
+    [catalog.tiaotiao, '上次你的直拍我拍糊了', /没看见图就别评价/],
+    [catalog.tiaotiao, '怎么把大盘的灯灭了？', /跳跳给大盘灭过灯/],
+    [catalog.tiaotiao, '我想安静一会儿，陪我', /想安静就轻轻答应/],
+    [catalog.tiaotiao, '和街舞老师排齐舞时呢？', /讲整队的配合/],
     [catalog.tiaotiao, '你是哪天出生的？', /不能当作跳跳的生日/],
     [catalog.tiaotiao, '那次牵手成功的是谁呀？', /最后和年糕牵手成功/],
     [catalog.tiaotiao, '四眼是哪组的？', /星际鸡的四眼/],
@@ -462,11 +489,12 @@ test('Tiaotiao keeps stage cues distinct from events and names in conversation',
   const { roleContext } = require('./ai-runtime');
   const pet = catalog.tiaotiao.profile;
   const everyday = roleContext(pet, '今天过得怎么样？');
-  assert.match(everyday, /公主架子，通常只能端住一拍/);
-  assert.match(everyday, /举着相机那么久手酸不酸/);
+  assert.match(everyday, /留意身边的人/);
+  assert.match(everyday, /对话里没有的往事/);
+  assert.doesNotMatch(everyday, /公主架子|六分俏皮|举着相机/);
   assert.doesNotMatch(roleContext(pet, '你喜欢跳舞吗？'), /年鸡组·跳舞：/);
   assert.match(roleContext(pet, '你和跳舞怎么准备随舞的？'), /头侧有粉色蝴蝶结/);
-  assert.match(roleContext(pet, '朵朵，你说呢？'), /朵朵，你想先跳哪一段/);
+  assert.match(roleContext(pet, '朵朵，你说呢？'), /让朵朵自己选/);
   assert.doesNotMatch(roleContext(pet, '照片拍得好看吗？'), /直拍糊了/);
   assert.doesNotMatch(roleContext(catalog.yunduo.profile, '大盘被灭灯了吗？'), /灯是跳跳灭的，没看错/);
 });

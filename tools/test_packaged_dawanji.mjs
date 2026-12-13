@@ -222,7 +222,7 @@ try {
   assert.ok(JSON.parse(await readFile(join(profile, 'characters', 'yunduo', 'actions.json'), 'utf8')).actions.length === 16);
   assert.ok(JSON.parse(await readFile(join(profile, 'characters', 'tiaotiao', 'actions.json'), 'utf8')).actions.length === 24);
   const jumpNotes = JSON.parse(await readFile(join(profile, 'characters', 'tiaotiao', 'persona.json'), 'utf8'));
-  assert.equal(jumpNotes.essentials.length, 31);
+  assert.match(jumpNotes.essentials[0], /留意身边的人/);
   assert.equal(jumpNotes.topics.length, 27);
   assert.ok(await panel(`innerWidth <= 520 && innerHeight <= 580 &&
     !document.querySelector('#consolePage').hidden && document.querySelector('#chatPage').hidden &&

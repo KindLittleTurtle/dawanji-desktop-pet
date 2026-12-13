@@ -111,6 +111,18 @@ jobs:
           done
           sha256sum * > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
+      - name: Withdraw 1.1.1 after all replacement packages pass verification
+        if: github.ref == 'refs/tags/v1.1.2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          old=$(gh api "repos/$GH_REPO/releases/480039488")
+          jq -e '.tag_name == "v1.1.1"' <<<"$old" >/dev/null
+          if jq -e '.draft == false' <<<"$old" >/dev/null; then
+            gh api --method PATCH "repos/$GH_REPO/releases/480039488" -F draft=true --jq '.draft' | grep -qx true
+          fi
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -120,14 +132,17 @@ jobs:
           fail_on_unmatched_files: true
           files: release/*
           body: |
-            ### 摸摸头，听听跳跳和云朵怎么回应
+            ### 跳跳有话想说
 
-            单击轻轻摸头，双击连续摸两下。接入 AI 后，每次双击只请求一次模型。角色会根据被摸头的感受和上一次互动接话。离线时也有各自的回应。
+            - 跳跳会接着刚聊到的小事说下去，也会说说自己的感受。摸头、主动气泡和离线摸头回应一起更新。
+            - 调整小跑、小碎步、闪身步的头身比例与落脚位置，切换动作时更连贯。桌面和动作画廊同步生效。
+            - 旧版默认设定会自动更新。个人补充保留，改过核心设定、话题或气泡的用户继续用原设定。自行替换的动作图保持原样。
 
-            1.1.0 的下载包已撤下，已安装的用户可在「程序设置」检查更新，或直接安装本版。
+            1.1.0 和 1.1.1 的下载包已撤下，已安装的用户可在「程序设置」检查更新，或直接安装本版。
 
             ### 多形象版功能
 
+            - 单击摸头，双击连续摸两下。接入 AI 后，一次双击只请求一次模型。
             - 打开群聊，点「让它们聊」，两只桌宠会轮流接话。可指定话题、选 1–3 轮，也可以随时停止或插话。
             - 单聊和群聊同步显示气泡，点气泡回到原会话。聊天时暂停主动搭话和随机移动。
             - 统一设置 AI，按角色调整称呼与互动。支持可编辑的 JSON 设定与角色包。

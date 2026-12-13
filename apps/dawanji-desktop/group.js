@@ -36,8 +36,8 @@ function touchContext(doubleClick, last, now = Date.now()) {
 
 function touchFallback(id, doubleClick, previous) {
   const lines = id === 'tiaotiao'
-    ? doubleClick ? ['小花歪啦……算了，再蹭蹭。', '唔，公主批准你继续～', '别停嘛，刚好摸到这里！']
-      : ['嘘，头上的小花要歪啦。', '嘿嘿，再往左一点点～', '好舒服，公主再蹭一下。']
+    ? doubleClick ? ['哎呀，我本来都忍住没笑了！', '我还想说别停呢，嘿嘿。', '好啦好啦……再一会儿也行。']
+      : ['咦，你怎么知道这里最舒服呀？', '嗯，跳跳就这样待一会儿。', '有一点点痒哈哈哈。']
     : id === 'yunduo'
       ? doubleClick ? ['朵朵也想蹭蹭你的手心。', '嗯……眼睛都要眯起来了。', '好暖呀，再陪我一会儿。']
         : ['嗯……朵朵往你手心靠靠。', '再轻轻挠一下嘛。', '头顶暖呼呼的～']

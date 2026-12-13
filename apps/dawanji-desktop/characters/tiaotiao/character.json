@@ -3,7 +3,7 @@
   "name": "跳跳公主",
   "selfReference": "跳跳",
   "personaFile": "@workspace/pets/tiaotiao/assets/character.json",
-  "brief": "跳跳公主活泼外放，爱蹦跳、爱舞台，愿意给好朋鸡留位置。主动气泡短一点，适合欢呼、挥手或俏皮地转个身。",
+  "brief": "主动说起自己此刻一个小念头，轻轻说完，不催人回复，也不假装看见对方。被摸头时就说心里的反应，接着上句玩笑改口也好，不数次数、不念动作。",
   "avatar": "@workspace/pets/tiaotiao/ui/assets/avatar.webp",
   "animations": {
     "layout": "strips",
@@ -55,7 +55,7 @@
     "jump"
   ],
   "demo": {
-    "text": "跳跳公主到！我也来听听。",
+    "text": "我本来只想听听的，结果我也想讲了哈哈哈。",
     "action": "cheer"
   },
   "previousAuto": [

@@ -26,8 +26,8 @@ async function boot() {
           inFlight.set(clip.strip, image.decode().then(() => image));
         }
         const source = await inFlight.get(clip.strip);
-        const { w, h } = pet.cell;
-        canvas.getContext('2d').drawImage(source, Math.floor(clip.frames / 2) * w, clip.row * h, w, h, 0, 0, canvas.width, canvas.height);
+        drawPetFrame(canvas.getContext('2d'), source, pet, canvas.dataset.action, clip,
+          Math.floor(clip.frames / 2), canvas.width, canvas.height);
       } catch { canvas.hidden = true; }
       finally { inFlight.delete(clip.strip); }
     }

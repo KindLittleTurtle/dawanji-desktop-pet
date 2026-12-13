@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
+const { createHash } = require('node:crypto');
 const { roleContext } = require('./ai-runtime');
 
 const bundled = path.join(__dirname, 'characters');
@@ -77,7 +78,8 @@ function readCharacter(root, id, isBundled) {
   const definition = path.join(bundled, id, 'character.json');
   const defaults = fs.existsSync(definition) ? json(definition) : {};
   const base = { roleId: id, ...(id === 'tiaotiao' ? jumpProfile() : {}) };
-  const profile = { ...base, brief, customBrief: brief !== defaults.brief, persona, ...structured };
+  const oldBrief = id === 'tiaotiao' && brief === '跳跳公主活泼外放，爱蹦跳、爱舞台，愿意给好朋鸡留位置。主动气泡短一点，适合欢呼、挥手或俏皮地转个身。';
+  const profile = { ...base, brief, customBrief: !oldBrief && brief !== defaults.brief, persona, ...structured };
   const baseline = defaults.personaFile && roleContext(base, '', 6600, [], false);
   if (structured) {
     persona = roleContext(profile, '', 6600, [], false);
@@ -127,9 +129,19 @@ function readCharacter(root, id, isBundled) {
     }
     const filename = animations.layout === 'atlas' ? animations.file
       : animations.layout === 'strips' ? `${animations.directory}/${clip.id}.webp` : clip.asset;
+    const strip = imageUrl(filename);
+    // Only adjust frames from the original strips, including copies seeded by older versions.
+    let fitSidePose = false;
+    if (id === 'tiaotiao' && ['run', 'tiptoe', 'sidestep'].includes(clip.id)
+        && cell.w === 384 && cell.h === 416 && row === 0 && frames === 24) {
+      const source = path.join(workspace, 'pets/tiaotiao/ui/assets/sprites', clip.id + '.webp');
+      const file = fileURLToPath(strip);
+      fitSidePose = isBundled || (fs.existsSync(source) && fs.statSync(file).size === fs.statSync(source).size
+        && fs.readFileSync(file).equals(fs.readFileSync(source)));
+    }
     actions[clip.id] = {
       label: String(clip.label || animations.labels?.[clip.id] || clip.id).slice(0, 40),
-      strip: imageUrl(filename), row, frames, duration,
+      strip, row, frames, duration, fitSidePose,
       durations: Array.isArray(clip.durations) && clip.durations.length === frames
         && clip.durations.every((value) => Number.isFinite(value) && value >= 1 && value <= 10000) ? clip.durations : null,
       pingpong: clip.pingpong === true,
@@ -160,17 +172,36 @@ function writeJson(filename, value) {
   fs.writeFileSync(filename, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
 }
 
+// Hash the public 1.1.1 defaults only. User additions in extra are independent.
+const previousJumpHash = '129d8947fa8292495459e7dc635f90382a82aa3c9993c4bd342419a268822967';
+function upgradeJumpDefaults(target, data) {
+  const { essentials, topics, proactiveBrief } = data;
+  const current = createHash('sha256').update(JSON.stringify([essentials, topics, proactiveBrief])).digest('hex');
+  if (data.version !== 1 || current !== previousJumpHash) return;
+  readProfile(data);
+  const temp = target + '.' + process.pid + '.tmp';
+  writeJson(temp, { ...data, ...jumpProfile() });
+  try { fs.renameSync(temp, target); }
+  finally { fs.rmSync(temp, { force: true }); }
+}
+
 function migrateJumpProfile(directory) {
   const root = path.join(directory, 'tiaotiao');
   const configPath = path.join(root, 'character.json');
-  if (!fs.existsSync(configPath) || fs.existsSync(path.join(root, 'persona.json'))) return;
-  // Only upgrade the built-in Markdown layout. Keep the original for rollback.
+  if (!fs.existsSync(configPath)) return;
+  // Skip links and keep the original Markdown on legacy upgrades.
   if (fs.lstatSync(root).isSymbolicLink() || fs.lstatSync(configPath).isSymbolicLink()) return;
   const config = json(configPath);
+  const target = path.join(root, 'persona.json');
+  if (fs.existsSync(target)) {
+    if (config.personaFile === 'persona.json' && fs.lstatSync(target).isFile()) {
+      upgradeJumpDefaults(target, json(target));
+    }
+    return;
+  }
   if (config.personaFile !== 'persona.md') return;
   const { profile } = readCharacter(root, 'tiaotiao', false);
   const temp = path.join(root, `.character-${process.pid}.tmp`);
-  const target = path.join(root, 'persona.json');
   writeJson(target, { version: 1, ...jumpProfile(), extra: profile.persona.split(/\r?\n/).filter(Boolean) });
   try {
     writeJson(temp, { ...config, personaFile: 'persona.json' });
@@ -221,7 +252,7 @@ function seedCharacterLibrary(userDirectory) {
           fs.writeFileSync(path.join(staging, profile.personaFile), `${pet.persona}\n`, { flag: 'wx' });
         }
         profile.avatar = copyAsset(pet.avatar);
-        const actions = Object.entries(pet.actions).map(([id, { strip, ...clip }]) => ({ id, ...clip, asset: copyAsset(strip) }));
+        const actions = Object.entries(pet.actions).map(([id, { strip, fitSidePose, ...clip }]) => ({ id, ...clip, asset: copyAsset(strip) }));
         writeJson(path.join(staging, 'character.json'), profile);
         writeJson(path.join(staging, 'actions.json'), { cell: pet.cell, actions });
         readCharacter(staging, id, false);
