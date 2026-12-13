@@ -139,6 +139,7 @@ dialog::backdrop { background: #0b0d11aa; }
 .settings-tabs button { font-size: 12px; }
 .settings-tabs button[aria-pressed="true"] { background: var(--surface-active); border-color: #627080; }
 .settings-panel { padding: 14px 15px; }
+#privacyPanel iframe { display: block; width: 100%; height: clamp(160px, calc(100vh - 225px), 440px); border: 0; border-radius: 8px; }
 .settings-panel form, .capabilities { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .settings-panel form label, .capabilities label { display: grid; min-width: 0; gap: 4px; font-size: 12px; color: var(--muted); }
 .settings-panel form label.inline, .capabilities label.inline { display: flex; align-items: center; }

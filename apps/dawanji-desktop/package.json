@@ -37,6 +37,7 @@
       "pet-services.js",
       "program-updater.js",
       "index.html",
+      "build/install-notice.html",
       "settings.html",
       "settings.js",
       "settings.css",
