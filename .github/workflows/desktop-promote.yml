@@ -1,0 +1,110 @@
+name: Publish verified desktop packages
+run-name: Promote build ${{ inputs.build_run_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful Desktop releases build-only run ID
+        required: true
+        type: string
+      source_sha:
+        description: Full commit SHA expected in the build run
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: publish-verified-desktop-packages
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Promote and verify release files
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD_RUN: ${{ inputs.build_run_id }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+    steps:
+      - name: Verify trusted source and resolve version
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" | jq -e --arg sha "$SOURCE_SHA" --arg repo "$GH_REPO" '
+            .conclusion == "success" and .event == "workflow_dispatch" and
+            .path == ".github/workflows/desktop-release.yml" and
+            .head_branch == "main" and .head_sha == $sha and .head_repository.full_name == $repo
+          ' > /dev/null
+          version=$(gh api "repos/$GH_REPO/contents/apps/dawanji-desktop/package.json?ref=$SOURCE_SHA" -H "Accept: application/vnd.github.raw+json" | jq -er '.version')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run_id }}
+          path: release
+          pattern: package*
+          merge-multiple: true
+      - name: Verify complete artifact set
+        shell: bash
+        working-directory: release
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          prefix="DawanjiDesktop-$VERSION"
+          for arch in x64 arm64; do
+            for file in win-$arch.exe win-$arch.zip mac-$arch.dmg mac-$arch.zip; do
+              test -s "$prefix-$file"
+            done
+          done
+          for ext in AppImage deb; do
+            test -s "$prefix-linux-arm64.$ext" || test -s "$prefix-linux-aarch64.$ext"
+            test -s "$prefix-linux-x64.$ext" || test -s "$prefix-linux-x86_64.$ext" || test -s "$prefix-linux-amd64.$ext"
+          done
+          sha256sum --check --strict SHA256SUMS.txt
+          diff <(awk '{ print $2 }' SHA256SUMS.txt | LC_ALL=C sort) \
+               <(find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | LC_ALL=C sort)
+      - name: Stage, verify, and publish release
+        shell: bash
+        working-directory: release
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "A release for $tag already exists; not overwriting it."
+            exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" > /tmp/release-tag.json 2>/dev/null; then
+            jq -e --arg sha "$SOURCE_SHA" '.object.type == "commit" and .object.sha == $sha' /tmp/release-tag.json > /dev/null
+          fi
+          gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$SOURCE_SHA" -H "Accept: application/vnd.github.raw+json" |
+            awk -v version="$VERSION" '/^## / { if (section) exit; section = index($0, "## " version " ") == 1; next } section {print}' > /tmp/dawanji-release-notes.md
+          test -s /tmp/dawanji-release-notes.md
+          {
+            printf '\n### 下载与验证\n\n'
+            printf '%s\n' '- Windows：EXE 安装包 / ZIP 便携包；macOS：DMG / ZIP；Linux：DEB / AppImage。'
+            printf '%s\n' '- Intel、AMD 电脑选 x64；Apple 芯片和 Windows on Arm 选 arm64。Linux 可能显示 amd64、x86_64 或 aarch64。'
+            printf '%s\n' '- 安装包未签名，可用 SHA256SUMS.txt 核对下载。'
+          } >> /tmp/dawanji-release-notes.md
+          if [[ "$VERSION" == "1.1.3" ]]; then
+            printf '%s\n' '- DPI 修复已在 Windows 11 验证；Windows 10 实机待测。' >> /tmp/dawanji-release-notes.md
+          fi
+          gh release create "$tag" ./* --draft --target "$SOURCE_SHA" --title "大湾鸡桌宠 $tag" --notes-file /tmp/dawanji-release-notes.md
+          release_id=$(gh release view "$tag" --json databaseId --jq '.databaseId')
+          gh api "repos/$GH_REPO/releases/$release_id/assets?per_page=100" > /tmp/dawanji-release-assets.json
+          diff <(sha256sum ./* | awk '{sub(/^\.\//, "", $2); print $2, "sha256:" $1}' | LC_ALL=C sort) \
+               <(jq -r '.[] | select(.state == "uploaded") | [.name, .digest] | join(" ")' /tmp/dawanji-release-assets.json | LC_ALL=C sort)
+          gh release edit "$tag" --draft=false --latest
+          gh api "repos/$GH_REPO/git/ref/tags/$tag" | jq -e --arg sha "$SOURCE_SHA" '.object.sha == $sha' >/dev/null
+          gh release view "$tag" --json isDraft,isPrerelease,url | jq -e 'select(.isDraft == false and .isPrerelease == false) | .url'
