@@ -13,10 +13,11 @@ const { parseWalkReply, walkLine, roleContext, requestResponse, outputTextFromPa
 const { migrateProfile } = require('./profile');
 
 const smoke = !app.isPackaged && process.argv.includes('--smoke');
+const storeBuild = process.platform === 'win32' && require('./package.json').distribution === 'ms-store';
 const profile = smoke ? process.env.DAWANJI_SMOKE_PROFILE : null;
 const dataOverride = profile || process.env.DAWANJI_USER_DATA;
 const dataDirectory = path.resolve(dataOverride || (app.isPackaged
-  ? path.join(app.getPath('appData'), 'dawanji-desktop') : path.join(__dirname, 'userdata')));
+  ? path.join(app.getPath('appData'), storeBuild ? 'dawanji-store' : 'dawanji-desktop') : path.join(__dirname, 'userdata')));
 fs.mkdirSync(dataDirectory, { recursive: true });
 app.setPath('userData', dataDirectory);
 const primary = app.requestSingleInstanceLock();
@@ -76,7 +77,7 @@ function startupFile() {
 }
 
 function loginEnabled() {
-  if (!app.isPackaged) return false;
+  if (storeBuild || !app.isPackaged) return false;
   if (process.platform === 'linux') return fs.existsSync(startupFile());
   return ['win32', 'darwin'].includes(process.platform) && app.getLoginItemSettings().openAtLogin;
 }
@@ -102,7 +103,7 @@ function publicProvider() {
   return { baseUrl: provider.baseUrl, model: provider.model, enabled: provider.enabled !== false, ...modelSettings(provider),
     hasKey: Boolean(runtimeProvider().apiKey),
     updateRepo: provider.updateRepo || '', mirror: provider.mirror || 'auto',
-    loginSupported: app.isPackaged && ['win32', 'darwin', 'linux'].includes(process.platform),
+    storeBuild, loginSupported: !storeBuild && app.isPackaged && ['win32', 'darwin', 'linux'].includes(process.platform),
     login: loginEnabled(),
   };
 }
@@ -314,7 +315,9 @@ function placeBubble(pet) {
   const bounds = pet.window.getBounds();
   const area = screen.getDisplayMatching(bounds).workArea;
   const width = Math.min(304, area.width);
-  const height = 112;
+  // Three body lines, heading and borders take ~101 DIP. Leave room on both
+  // sides for the tail, shadow and fractional display rounding.
+  const height = 136;
   const center = bounds.x + bounds.width / 2;
   const x = Math.round(Math.max(area.x, Math.min(center - width / 2, area.x + area.width - width)));
   const below = bounds.y - height + 7 < area.y;
@@ -741,6 +744,7 @@ ipcMain.handle('dawanji:provider', (event, raw = {}) => {
 
 ipcMain.handle('dawanji:system', (event, raw = {}) => {
   controlOnly(event);
+  if (storeBuild) return publicProvider();
   const repo = updateRepo(raw.updateRepo);
   if (provider.updateRepo !== repo) provider.lastUpdateAt = 0;
   provider.updateRepo = repo;
@@ -753,6 +757,7 @@ ipcMain.handle('dawanji:system', (event, raw = {}) => {
 });
 
 async function refreshUpdateInfo() {
+  if (storeBuild) throw new Error('请在 Microsoft Store 中检查更新');
   const repo = provider.updateRepo;
   const result = await checkProgramUpdate({ repo, currentVersion: app.getVersion() });
   if (provider.updateRepo !== repo) throw new Error('更新仓库已改变，请重新检查');
@@ -765,7 +770,7 @@ async function refreshUpdateInfo() {
 
 function scheduleUpdateCheck() {
   clearTimeout(automaticUpdateTimer);
-  if (!app.isPackaged || !provider.updateRepo) return;
+  if (storeBuild || !app.isPackaged || !provider.updateRepo) return;
   const interval = 24 * 60 * 60 * 1000;
   const elapsed = Date.now() - Number(provider.lastUpdateAt || 0);
   automaticUpdateTimer = setTimeout(async () => {
@@ -789,6 +794,7 @@ ipcMain.handle('dawanji:open-release', (event) => {
 });
 ipcMain.handle('dawanji:install-update', async (event) => {
   controlOnly(event);
+  if (storeBuild) throw new Error('请通过 Microsoft Store 更新');
   if (!app.isPackaged || !availableUpdate || availableUpdate.repo !== provider.updateRepo) throw new Error('请在成品窗口先检查更新');
   if (updateController) throw new Error('更新下载进行中');
   updateController = new AbortController();
@@ -991,10 +997,10 @@ ipcMain.on('dawanji:continue-speech', (event) => {
 
 app.whenReady().then(async () => {
   if (!primary) return;
-  if (app.isPackaged && !dataOverride) migrateProfile(path.join(app.getPath('appData'), 'desktop-pet-manager'), dataDirectory);
+  if (!storeBuild && app.isPackaged && !dataOverride) migrateProfile(path.join(app.getPath('appData'), 'desktop-pet-manager'), dataDirectory);
   saved = readSettings();
   provider = saved.provider && typeof saved.provider === 'object' ? saved.provider : {};
-  const repository = migrateUpdateRepo(provider.updateRepo);
+  const repository = storeBuild ? '' : migrateUpdateRepo(provider.updateRepo);
   if (repository !== provider.updateRepo) provider.lastUpdateAt = 0;
   provider.updateRepo = repository;
   // Preserve old encrypted overrides for rollback without consulting them at runtime.

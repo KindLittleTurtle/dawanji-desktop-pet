@@ -124,6 +124,11 @@
       <button type="submit" form="provider" class="primary">保存模型设置</button>
     </div>
     <div id="systemPanel" class="settings-panel" hidden>
+      <div id="storeInfo" hidden>
+        <p>此版本由 Microsoft Store 管理更新。打开商店的「库」即可检查更新。</p>
+        <p>如需开机启动，请在 Windows 设置 → 应用 → 启动中开启「大湾鸡桌宠」。</p>
+        <p>商店版的角色、日程和 AI 设置独立保存。</p>
+      </div>
       <form id="system" autocomplete="off">
         <label>发布仓库 <input name="updateRepo" placeholder="owner/repo"></label>
         <label>下载线路 <select name="mirror"><option value="auto">自动</option><option value="direct">GitHub 直连</option><option value="ghfast">ghfast</option><option value="ghproxy">gh-proxy</option><option value="ghproxyNet">ghproxy.net</option></select></label>

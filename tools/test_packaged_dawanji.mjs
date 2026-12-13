@@ -283,6 +283,12 @@ try {
   await panel.click('#openSettings');
   assert.ok(await panel("document.querySelector('#settingsDialog').open && document.querySelector('#provider').getBoundingClientRect().bottom <= innerHeight"));
   await panel.capture('程序设置.png');
+  if (process.env.DAWANJI_STORE_TEST === '1') {
+    await panel.click('[data-panel=systemPanel]');
+    assert.ok(await panel("document.querySelector('#storeInfo').offsetHeight > 0 && !document.querySelector('#checkUpdate').offsetHeight && !document.querySelector('#system').offsetHeight"));
+    await panel.capture('商店更新.png');
+    await panel.click('[data-panel=modelPanel]');
+  }
   await panel.click('#closeSettings');
   await panel.click('[data-pet-id=yunduo] .role-select');
   await panel.click('#openGroup');

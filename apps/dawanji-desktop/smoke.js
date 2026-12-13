@@ -164,6 +164,25 @@ async function verify(control, pets, charactersDirectory, group, trayIcon, tray,
   assert.equal(await panel("Boolean(document.getElementById('activities'))"), false);
   assert.equal(await cloud.window.webContents.executeJavaScript("Boolean(document.getElementById('peer'))"), false);
   await until(() => jump.bubble?.isVisible(), '跳跳显示独立气泡');
+  const layouts = await jump.bubble.webContents.executeJavaScript(`(() => {
+    const body = document.body, text = document.getElementById('speechText');
+    const old = text.textContent, below = body.dataset.below, results = [];
+    for (const side of ['true', 'false']) {
+      body.dataset.below = side;
+      for (const count of [4, 26, 55, 150]) {
+        text.textContent = '跳'.repeat(count);
+        const box = document.getElementById('speech').getBoundingClientRect();
+        results.push({ top: box.top, bottom: innerHeight - box.bottom,
+          lines: Math.round(text.getBoundingClientRect().height / parseFloat(getComputedStyle(text).lineHeight)) });
+      }
+    }
+    text.textContent = old;
+    body.dataset.below = below;
+    return results;
+  })()`);
+  assert.deepEqual(layouts.map(row => row.lines), [1, 2, 3, 3, 1, 2, 3, 3]);
+  assert.ok(layouts.every(row => row.top >= 10 && row.bottom >= 10), JSON.stringify(layouts));
+  console.log('OK 气泡上下边缘留白', layouts);
   await jump.bubble.webContents.executeJavaScript("setTimeout(() => document.getElementById('speech').click(), 30); true").catch((error) => {
     if (!/destroyed|closed|frame was disposed/i.test(error.message) || jump.bubble) throw error;
   });

@@ -294,6 +294,10 @@ function fillSettings(config) {
   fields.apiKey.placeholder = config.hasKey ? '已保存，留空保留' : '留空时使用离线演示';
   document.getElementById('mode').textContent = config.hasKey && config.enabled ? '所有角色共用此接口和模型能力。' : '当前为离线演示。启用并配置接口后，所有角色共用同一模型。';
   system.elements.updateRepo.value = config.updateRepo || '';
+  const store = config.storeBuild === true;
+  document.getElementById('storeInfo').hidden = !store;
+  system.hidden = store;
+  document.getElementById('checkUpdate').parentElement.hidden = store;
   system.elements.mirror.value = config.mirror || 'auto';
   system.elements.login.checked = config.login === true;
   system.elements.login.disabled = !config.loginSupported;
