@@ -34,15 +34,18 @@ function touchContext(doubleClick, last, now = Date.now()) {
     previous: recent ? { gesture: last.gesture, text: last.text } : undefined };
 }
 
-function touchFallback(id, doubleClick, previous) {
-  const lines = id === 'tiaotiao'
+function touchLines(id, doubleClick) {
+  return id === 'tiaotiao'
     ? doubleClick ? ['哎呀，我本来都忍住没笑了！', '我还想说别停呢，嘿嘿。', '好啦好啦……再一会儿也行。']
       : ['咦，你怎么知道这里最舒服呀？', '嗯，跳跳就这样待一会儿。', '有一点点痒哈哈哈。']
     : id === 'yunduo'
       ? doubleClick ? ['朵朵也想蹭蹭你的手心。', '嗯……眼睛都要眯起来了。', '好暖呀，再陪我一会儿。']
         : ['嗯……朵朵往你手心靠靠。', '再轻轻挠一下嘛。', '头顶暖呼呼的～']
       : doubleClick ? ['眼睛都眯起来啦。', '别停嘛，正舒服呢～'] : ['唔，好舒服～', '再摸摸嘛。'];
-  const choices = lines.filter(text => text !== previous);
+}
+
+function touchFallback(id, doubleClick, previous) {
+  const choices = touchLines(id, doubleClick).filter(text => text !== previous);
   return choices[Math.floor(Math.random() * choices.length)];
 }
 
@@ -50,18 +53,20 @@ function dragContext() {
   return { event: 'drag-end', gesture: '用户刚把你挪到桌面上的新位置，你已经落稳了' };
 }
 
-function dragFallback(id, previous) {
-  const lines = id === 'tiaotiao'
+function dragLines(id) {
+  return id === 'tiaotiao'
     ? ['欸，这边还挺适合跳舞！', '站稳啦！这边看起来也不错。']
     : id === 'yunduo'
       ? ['这里景色也不错。', '朵朵在这儿歇一小会儿。']
       : ['这里也挺舒服的。', '好啦，我在这儿待会儿。'];
-  const choices = lines.filter(text => text !== previous);
+}
+
+function dragFallback(id, previous) {
+  const choices = dragLines(id).filter(text => text !== previous);
   return choices[Math.floor(Math.random() * choices.length)];
 }
 
-async function modelReply(pet, context, config, purpose = 'group') {
-  const limits = config.limits || modelSettings(config);
+function replyRules(pet, context, purpose) {
   const group = purpose === 'group';
   const discussion = context.discussion;
   const turns = context.messages || [];
@@ -78,6 +83,7 @@ async function modelReply(pet, context, config, purpose = 'group') {
       : `自然需要称呼用户时用“${context.userName || (pet.id === 'tiaotiao' ? 'ee99' : '你')}”，无需每句称呼。`,
     purpose === 'touch' ? 'gesture 是刚才发生在你身上的事，仅作背景。结合 previous 自然接话，用自己的口吻直接说当下的感受或俏皮回应，20 字以内。不要复述动作、提及操作方式或次数，不要旁白、打招呼或说收到。action 只选后续表情或 null。'
       : purpose === 'drag' ? 'gesture 描述刚发生的事。以自己的口吻说一句落稳后的感受，20 字以内。不复述拖动过程，不提鼠标、坐标、屏幕边缘或电脑操作，不假装看见具体物品。只选表情动作或 null。'
+      : purpose === 'chat' ? '你正在和用户一对一单聊。只用自己的口吻直接回答用户，接着这次对话自然交流。不要加说话人前缀，不替用户或其他角色说话，不编造对话之外的共同经历。'
       : group ? '只以你自己的身份加入群聊，不替用户或其他桌宠说话。动作资料只作内部背景，别主动复述记录或提到通知。只有用户直接问到相关动作时才自然作答，不猜测别人的想法。' : '你正在主动发一个简短气泡。写一两句轻柔的话，避免打断用户。',
     discussion ? [
       partner ? '接住最后一位伙伴刚说的具体内容，回应它的问题、接梗或给出不同想法，别重复原话。'
@@ -86,6 +92,16 @@ async function modelReply(pet, context, config, purpose = 'group') {
     ].join('') : group && partner ? '也可以接上一位伙伴的话，再补充自己的看法，不要重复回答。' : '',
     `只输出 {"text":"你的回复","action":"动作 ID 或 null"}。动作 ID 只能选：${actions.join('、') || 'null'}。`,
   ].join('\n');
+  return { rules, actions };
+}
+
+async function modelReply(pet, context, config, purpose = 'group') {
+  const limits = config.limits || modelSettings(config);
+  const group = purpose === 'group';
+  const discussion = context.discussion;
+  const turns = context.messages || [];
+  const previous = turns.at(-1);
+  const { rules, actions } = replyRules(pet, context, purpose);
   const maxOutputTokens = group ? limits.maxOutputTokens : Math.min(limits.maxOutputTokens, 512);
   const budget = limits.contextTokens - maxOutputTokens - tokenEstimate(rules) - 64;
   const topic = turns.filter(item => discussion || item.role === 'user').slice(-2).map(item => item.text).join('\n');
@@ -253,4 +269,5 @@ class PetGroup {
   }
 }
 
-module.exports = { PetGroup, modelReply, parseReply, demoReply, touchContext, touchFallback, dragContext, dragFallback };
+module.exports = { PetGroup, modelReply, parseReply, demoReply, touchContext, touchFallback, dragContext, dragFallback,
+  touchLines, dragLines, replyRules };

@@ -485,7 +485,7 @@ function changePet(id, input) {
   return snapshot();
 }
 
-const PAT_MS = 1100;
+const { PAT_MS } = require('./pose');
 function playAction(id, action, source = 'manual', speech = '', { movement, pats = 0 } = {}) {
   const pet = pets.get(id);
   if (!pet || !Object.hasOwn(pet.info.actions, action) || !pet.visible || !pet.ready) return false;

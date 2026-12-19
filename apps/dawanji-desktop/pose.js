@@ -24,4 +24,12 @@ function drawPetFrame(ctx, image, pet, action, clip, frame, width, height) {
   ctx.drawImage(image, sx, sy + fit.collar, w, h - fit.collar, x, join, span, bottom - join);
 }
 
-if (typeof module !== 'undefined') module.exports = drawPetFrame;
+function frameTimeline(id, action, clip) {
+  const sequence = Array.from({ length: clip.frames }, (_, index) => index);
+  if (clip.pingpong || (action === 'idle' && id === 'tiaotiao')) sequence.push(...sequence.slice(1, -1).reverse());
+  let period = 0;
+  const timeline = sequence.map(frame => ({ frame, end: period += clip.durations?.[frame] ?? clip.duration / clip.frames }));
+  return { timeline, period };
+}
+
+if (typeof module !== 'undefined') module.exports = Object.assign(drawPetFrame, { frameTimeline, PAT_MS: 1100 });

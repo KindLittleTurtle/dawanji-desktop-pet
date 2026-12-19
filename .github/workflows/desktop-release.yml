@@ -1,5 +1,5 @@
-name: Desktop releases
-run-name: Desktop packages ${{ inputs.version || github.ref_name }}
+name: Desktop and Android releases
+run-name: Dawanji packages ${{ inputs.version || github.ref_name }}
 
 on:
   push:
@@ -20,6 +20,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  android:
+    uses: ./.github/workflows/android.yml
+    with:
+      version: ${{ inputs.version || github.ref_name }}
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
   build:
     name: ${{ matrix.platform }}-${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
@@ -91,7 +99,7 @@ jobs:
 
   verify:
     name: Verify all packages
-    needs: build
+    needs: [build, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
@@ -108,6 +116,7 @@ jobs:
           set -euo pipefail
           tag="$EXPECTED_VERSION"
           prefix="DawanjiDesktop-${tag#v}"
+          test -s "Dawanji-${tag#v}-android.apk"
           for arch in x64 arm64; do
             for file in win-$arch.exe win-$arch.zip mac-$arch.dmg mac-$arch.zip; do
               test -s "$prefix-$file"
@@ -171,7 +180,7 @@ jobs:
 
           - Windows 可选 EXE 安装包或 ZIP 便携包，macOS 可选 DMG 或 ZIP，Linux 可选 DEB 或 AppImage。
           - Intel 和 AMD 电脑选 x64，Apple 芯片和 Windows on Arm 选 arm64。Linux 也可能显示 amd64、x86_64 或 aarch64。
-          - 安装包未签名，可用 SHA256SUMS.txt 核对下载文件。
+          - Android 8.0 及以上请选择已签名的通用 APK。桌面安装包未签名。可用 SHA256SUMS.txt 核对文件。
           NOTES
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3

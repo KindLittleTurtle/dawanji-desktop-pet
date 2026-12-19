@@ -29,10 +29,7 @@ async function play(action, token, flip = false, touch) {
   try {
     const image = await loadImage(clip.strip);
     if (generation !== request) return;
-    const sequence = Array.from({ length: clip.frames }, (_, index) => index);
-    if (clip.pingpong || (action === 'idle' && info.id === 'tiaotiao')) sequence.push(...sequence.slice(1, -1).reverse());
-    let period = 0;
-    const timeline = sequence.map((frame) => ({ frame, end: period += clip.durations?.[frame] ?? clip.duration / clip.frames }));
+    const { timeline, period } = frameTimeline(info.id, action, clip);
     current = { clip, action, image, token, flip, timeline, period, touch, start: performance.now(), frame: -1 };
     refreshVisibility();
   } catch (error) { console.error(error.message); }

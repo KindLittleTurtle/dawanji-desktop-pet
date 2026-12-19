@@ -1,6 +1,14 @@
 # 大湾鸡桌宠
 
-[下载最新版](https://github.com/KindLittleTurtle/dawanji-desktop-pet/releases/latest) · [使用和构建说明](apps/dawanji-desktop/README.md) · [更新记录](CHANGELOG.md)
+[下载最新版](https://github.com/KindLittleTurtle/dawanji-desktop-pet/releases/latest) · [桌面版使用和构建说明](apps/dawanji-desktop/README.md) · [安卓版使用和构建说明](apps/dawanji-android/README.md) · [更新记录](CHANGELOG.md)
+
+## Android
+
+Android 8.0 及以上请在发布页下载文件名以 `-android.apk` 结尾的通用安装包。打开「大湾鸡桌宠」，选好角色后点「启动桌宠」，按提示允许悬浮窗，再回到主屏幕。轻点摸头、连点摸两下、拖动换位置、长按打开控制台。
+
+支持跳跳单聊、云朵单聊、两只一起聊和可选的 DeepSeek Flash。默认离线，启动时检查更新需手动开启。详见[安卓版功能与隐私说明](apps/dawanji-android/README.md)。
+
+## 电脑桌面版
 
 跳跳公主与云朵可以一起住在桌面上，也可以只留你喜欢的那一只。右击桌宠打开控制台，单击摸摸头，双击连续摸两下。接入 AI 后，角色会根据刚才的触碰和上一次互动自然回应。
 
@@ -31,7 +39,7 @@
 
 Intel 或 AMD 电脑请选择 x64（Linux 也可能标为 x86_64 或 amd64），Apple 芯片或 Windows on Arm 请选择 arm64。
 
-安装包未签名。下载后可用 SHA256SUMS.txt 校验。启用在线模型后，消息和选中的附件会发送给你配置的服务商，费用取决于所选服务。
+电脑桌面安装包未签名。下载后可用 SHA256SUMS.txt 校验。启用在线模型后，消息和选中的附件会发送给你配置的服务商，费用取决于所选服务。
 
 ## 项目说明
 

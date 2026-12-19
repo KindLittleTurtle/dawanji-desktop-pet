@@ -1,0 +1,136 @@
+name: Android APK
+run-name: Android APK ${{ inputs.version }}
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: true
+      ANDROID_KEYSTORE_PASSWORD:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version on main to build and sign without publishing'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: Compile and test Android
+    runs-on: windows-latest
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check release source and version
+        id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main' -and $env:GITHUB_REF -notmatch '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Use main or a release tag' }
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE) { throw 'The release commit must be on main' }
+          $version = (Get-Content -Raw apps/dawanji-desktop/package.json | ConvertFrom-Json).version
+          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $version -ne ($env:REQUESTED -replace '^v','')) { throw 'Version mismatch' }
+          "value=$version" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Prepare Android SDK
+        run: |
+          if (!(Test-Path "$env:ANDROID_HOME\platforms\android-36\android.jar") -or !(Test-Path "$env:ANDROID_HOME\build-tools\36.0.0\aapt2.exe")) {
+            & "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" "platforms;android-36" "build-tools;36.0.0"
+          }
+      - name: Install asset build dependencies
+        run: |
+          python -m pip install -r pets/tiaotiao/requirements.txt
+          npm.cmd ci --prefix apps/dawanji-android --include=optional --no-audit --no-fund
+      - name: Build aligned APK without credentials
+        working-directory: apps/dawanji-android
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          & 'C:\Program Files\PowerShell\7\pwsh.exe' -NoProfile -File .\build.ps1 -Unsigned
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-android
+          path: apps/dawanji-android/build/work/aligned.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  sign:
+    name: Sign and verify Android
+    needs: compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.compile.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-android
+          path: input
+      - name: Validate unsigned package
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$bt/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
+          echo "BT=$bt" >> "$GITHUB_ENV"
+          "$bt/aapt2" dump badging input/aligned.apk > badging.txt
+          grep -F "package: name='com.dsh.pet.dawanji'" badging.txt | grep -F "versionName='$VERSION'"
+          "$bt/zipalign" -c -p 4 input/aligned.apk
+      # Keep application build scripts, dependency installers and checkout off this runner.
+      - name: Sign with the existing Android identity
+        env:
+          KEY_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEY_B64" && test -n "$KEY_PASSWORD" || exit 1
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/dawanji.XXXXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEY_B64" | base64 --decode > "$key"
+          unset KEY_B64
+          mkdir packages
+          "$BT/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias pet --ks-pass env:KEY_PASSWORD \
+            --v4-signing-enabled false --out "packages/Dawanji-$VERSION-android.apk" input/aligned.apk
+      - name: Verify APK signing certificate and alignment
+        run: |
+          set -euo pipefail
+          apk="packages/Dawanji-$VERSION-android.apk"
+          "$BT/apksigner" verify --verbose --print-certs "$apk" | tee verification.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 982b7c41927bc58bf64cd57876be6258651a379f09c82ab3529c44480ce7f0d1' verification.txt
+          "$BT/zipalign" -c -p 4 "$apk"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-android
+          path: packages/*.apk
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
