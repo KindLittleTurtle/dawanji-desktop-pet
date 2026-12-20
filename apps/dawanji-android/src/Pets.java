@@ -16,6 +16,7 @@ public final class Pets extends Application {
     final Handler ui = new Handler(Looper.getMainLooper());
     final ExecutorService decoder = Executors.newSingleThreadExecutor();
     final ExecutorService requests = Executors.newFixedThreadPool(2);
+    final ExecutorService chatReplies = Executors.newFixedThreadPool(2);
     final LruCache<String,Bitmap> cache = new LruCache<>(4);
     List<Role> roles = new ArrayList<>();
     RolePacks packs;

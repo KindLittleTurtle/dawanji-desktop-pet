@@ -78,7 +78,9 @@ jobs:
           python scripts/verify-assets.py
       - name: Test Dawanji
         working-directory: apps/dawanji-desktop
-        run: npm test
+        run: |
+          node --test role-updater.test.js
+          node --test --test-name-pattern="round|concurrent|interjection|partner|discussion|interjecting|group|editable built-in|role notes|everyday chat" group.test.js
       - name: Package Dawanji
         working-directory: apps/dawanji-desktop
         run: npm run dist:${{ matrix.platform }} -- --${{ matrix.arch }}

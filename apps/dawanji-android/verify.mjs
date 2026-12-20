@@ -24,7 +24,7 @@ for (const pet of pets) {
   assert.deepEqual(pet.lines.slice(0,3),[touchLines(pet.id,false),touchLines(pet.id,true),dragLines(pet.id)]);
   assert.equal(pet.lines.length,4);
   assert(pet.profile.essentials.length && pet.profile.topics.length);
-  if (pet.id==='tiaotiao') assert.match(pet.profile.essentials.slice(0,2).join(''),/哦买嘎使/);
+  if (pet.id==='tiaotiao') assert.match(pet.profile.essentials.slice(0,2).join(''),/哦卖噶使/);
   assert.deepEqual(Object.keys(pet.clips),Object.keys(source.actions));
   assert(pet.steps.length);
   let count=0;

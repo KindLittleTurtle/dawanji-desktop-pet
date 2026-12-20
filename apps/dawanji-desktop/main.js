@@ -126,8 +126,8 @@ const group = new PetGroup(catalog, {
 });
 
 function snapshot() {
-  const { messages, busy, discussion } = group.snapshot();
-  return { messages, busy, discussion, version: app.getVersion(), roleRevision: roles.revision(), provider: publicProvider(), characterErrors, pets: Array.from(pets, ([id, pet]) => ({
+  const { messages, busy, discussion, responding } = group.snapshot();
+  return { messages, busy, discussion, responding, version: app.getVersion(), roleRevision: roles.revision(), provider: publicProvider(), characterErrors, pets: Array.from(pets, ([id, pet]) => ({
     id, name: pet.services.view().characterName, avatar: pet.info.avatar, visible: pet.visible,
     autonomous: pet.autonomous, randomWalk: pet.randomWalk, scale: pet.scale,
     alwaysOnTop: pet.alwaysOnTop,
@@ -726,15 +726,15 @@ ipcMain.handle('dawanji:role-update', async (event, action) => {
       return { label: '角色包 R' + data.revision + ' · ' + data.roles.map(r => r.name).join('、') +
         (roles.bytes(data) ? ' · 素材约 ' + Math.ceil(roles.bytes(data) / 1048576) + ' MB' : ' · 仅需更新设定和台词') };
     }
-    const data = action === 'restore' ? null : rolePending;
-    if (action !== 'restore' && (action !== 'install' || !data)) throw Error('请先检查角色更新');
-    if (data) await roles.prepare(data, mirror);
+    const data = rolePending;
+    if (action !== 'install' || !data) throw Error('请先检查角色更新');
+    await roles.prepare(data, mirror);
     if (group.busy || [...pets.values()].some(pet => pet.services.busy)) throw Error('请等对话结束后再应用角色包');
     if (toolWindows.size) throw Error('请先关闭单聊、角色设置等工具窗口，避免丢失未保存内容');
     roles.activate(data, discoverCharacters(charactersDirectory), refreshCharacters);
     rolePending = null;
     scheduleSave();
-    return data ? '已应用角色包 R' + data.revision : '已恢复本地角色';
+    return '已应用角色包 R' + data.revision;
   } finally { roleUpdating = false; }
 });
 ipcMain.handle('dawanji:reload-characters', (event) => {

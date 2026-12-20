@@ -226,12 +226,11 @@ final class RolePacks {
         if(app.service!=null) app.service.reloadRoles();
     }
     void save(JSONObject index) throws Exception {
-        if(index==null) {marker.delete();return;}
         FileOutputStream stream=marker.startWrite();
         try {stream.write(index.toString().getBytes("UTF-8")); marker.finishWrite(stream);}
         catch(Exception e) {marker.failWrite(stream); throw e;}
     }
-    void change(MainActivity panel,TextView status,JSONObject index) {
+    private void change(MainActivity panel,TextView status,JSONObject index) {
         if(busy) return;
         busy=true;
         status.setText("正在校验角色内容…");
@@ -246,7 +245,7 @@ final class RolePacks {
                     try {
                         save(index);
                         apply(index,roles);
-                        panel.toast(index==null?"已恢复内置角色":"角色包 R"+revision+" 已生效");
+                        panel.toast("角色包 R"+revision+" 已生效");
                         panel.recreate();
                     } catch(Exception e) {status.setText("保存失败，请稍后重试");}
                 });

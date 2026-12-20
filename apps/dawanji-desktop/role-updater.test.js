@@ -100,11 +100,11 @@ test('short gestures, everyday chat and group keep each voice distinct',()=>{
   for(const budget of [560,1500,3600]) {
     const a=roleContext(catalog.tiaotiao.profile,'选歌好纠结',budget,[],budget===560);
     const b=roleContext(catalog.yunduo.profile,'选歌好纠结',budget,[],budget===560);
-    assert.match(a,/哦买嘎使.*经常.*吐槽/);
-    assert.doesNotMatch(a,/偶尔故作震惊才|哦买噶使/);
+    assert.match(a,/哦卖噶使.*经常.*吐槽/);
+    assert.doesNotMatch(a,/偶尔故作震惊才|哦买[嘎噶]使/);
     assert.match(b,/朵朵.*大小姐/);
     for (const voice of [a,b]) assert.match(voice,/头顶是.*水花/);
-    assert.doesNotMatch(b,/哦买嘎使/);
+    assert.doesNotMatch(b,/哦卖噶使/);
   }
   assert.match(roleContext(catalog.yunduo.profile,'我请你吃冰淇淋'),/脆筒/);
   assert.match(roleContext(catalog.tiaotiao.profile,'你和大盘呢'),/轮到它/);
@@ -129,10 +129,14 @@ test('R1+ changes text, gestures and relationships without fetching images; rest
   await assert.rejects(updater.prepare(valid),/最新版/);
   assert.throws(()=>updater.activate({...valid,revision:valid.revision+1},local,()=>{throw Error('busy');}),/busy/);
   assert.equal(updater.revision(),valid.revision);
-  updater.activate(null,local,()=>{});
-  assert.equal(updater.load(local).catalog.tiaotiao,catalog.tiaotiao);
+  assert.throws(()=>updater.activate(null,local,()=>{}));
+  assert.equal(updater.revision(),valid.revision);
+  const fresh=createUpdater(temp(t));
+  assert.throws(()=>fresh.activate(valid,local,()=>{throw Error('busy');}),/busy/);
+  assert.equal(fresh.revision(),0);
+  assert.equal(fresh.load(local).catalog.tiaotiao,catalog.tiaotiao);
 });
-test('restore respects local changes, retired roles and appended notes',async t=>{
+test('applying an update respects local changes, retired roles and appended notes',async t=>{
   const dir=temp(t), lib=path.join(dir,'characters');
   seedCharacterLibrary(lib);
   const file=path.join(lib,'tiaotiao','persona.json');
@@ -190,6 +194,14 @@ test('add a new character, replace existing art, reuse validated media, reject t
   assert.equal(result.catalog.sample.name,'新伙伴');
   assert.equal(result.catalog.yunduo.actions.idle.frames,1);
   assert.equal(up.bytes(index),0);
+  fs.unlinkSync(path.join(dir,addition.desktop.sha256,addition.id,'character.json'));
+  const fallback=up.load(local);
+  assert.equal(fallback.catalog.sample,undefined);
+  assert.match(fallback.errors.at(-1).message,/重新检查/);
+  assert.equal(up.revision(),0);
+  await up.prepare(index,'direct');
+  up.activate(index,local,()=>{});
+  assert.equal(up.load(local).catalog.sample.name,'新伙伴');
   index.revision++;
   set(addition,{'../escape.png':image});
   await assert.rejects(up.prepare(index));

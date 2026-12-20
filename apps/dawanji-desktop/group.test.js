@@ -42,7 +42,7 @@ test('the built-in side poses share a planted foot and a seamless collar at diff
 
 test('a proactive action stays outside chat and is visible to the other character on the next turn', async () => {
   const calls = [];
-  const group = new PetGroup(catalog, { reply: async (pet, context) => {
+  const group = new PetGroup(catalog, { random: () => .9, reply: async (pet, context) => {
     calls.push({ pet: pet.id, context });
     return { text: `${pet.name}的回复`, action: 'wave' };
   } });
@@ -285,9 +285,63 @@ test('walk speech keeps case, accepts older direction replies and never displays
   }
 });
 
+test('each round shuffles without mutating the roster or repeating a member', async () => {
+  const ids = ['tiaotiao', 'yunduo'];
+  const draws = [.1,.9,.9,.9];
+  const group = new PetGroup(catalog, { random: () => draws.shift(), turnDelay: 0 });
+  const result = await group.send('', ids, undefined, 2);
+  assert.deepEqual(ids, ['tiaotiao', 'yunduo']);
+  assert.deepEqual(result.messages.map(m => m.petId), ['yunduo','tiaotiao','tiaotiao','yunduo']);
+  for (const draw of [.4, .9]) {
+    const chat = new PetGroup(catalog, { random: () => draw });
+    const first = (await chat.send('在吗', ids)).messages[1];
+    assert.equal(first.petId, draw === .4 ? 'yunduo' : 'tiaotiao');
+  }
+});
+
+test('concurrent partners share a snapshot, deliver in completion order and wait for the next round', async () => {
+  const roles = {...catalog, sample: {...catalog.yunduo, id:'sample', name:'第三位'}};
+  const draws = [.9,.9,0, .9,.9,0];
+  const pending = [], actions = [];
+  const group = new PetGroup(roles, { random: () => draws.shift(), turnDelay: 0,
+    reply: (pet, ctx) => new Promise(resolve => pending.push({id:pet.id,ctx,resolve})) });
+  const result = group.send('你好', ['tiaotiao','yunduo','sample'], id => actions.push(id), 2);
+  const finish = async i => {
+    pending[i].resolve({text:pending[i].id, action:'wave'});
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  for (const i of [0,3]) {
+    assert.equal(pending.length, i+2);
+    assert.deepEqual(pending[i].ctx.messages, pending[i+1].ctx.messages);
+    assert.equal(pending[i].ctx.messages.length,i+1);
+    await finish(i+1);
+    assert.deepEqual(group.snapshot().responding,['tiaotiao']);
+    assert.equal(pending.length,i+2);
+    await finish(i);
+    assert.deepEqual(pending[i+2].ctx.messages.slice(-2).map(m => m.text), ['yunduo','tiaotiao']);
+    await finish(i+2);
+  }
+  assert.equal((await result).busy,false);
+  assert.deepEqual(actions,['yunduo','tiaotiao','sample','yunduo','tiaotiao','sample']);
+});
+
+test('an interjection discards both outstanding replies without clearing the new speakers', async () => {
+  const pending=[];
+  const group=new PetGroup(catalog,{random:()=>0, reply:()=>new Promise(resolve=>pending.push(resolve))});
+  const ids=['tiaotiao','yunduo'];
+  const old=group.send('',ids,undefined,2);
+  const current=group.send('等等',ids);
+  assert.equal(pending.length,4);
+  for(const resolve of pending.slice(0,2)) resolve({text:'过期'});
+  await old;
+  assert.equal(group.snapshot().responding.length,2);
+  for(const resolve of pending.slice(2)) resolve({text:'新消息'});
+  assert.deepEqual((await current).messages.map(m=>m.text),['等等','新消息','新消息']);
+});
+
 test('partners open a conversation, listen to each other and take a bounded number of turns', async () => {
   const contexts = [];
-  const group = new PetGroup(catalog, { turnDelay: 0, reply(pet, context) {
+  const group = new PetGroup(catalog, { random: () => .9, turnDelay: 0, reply(pet, context) {
     contexts.push(context);
     return { text: pet.name + contexts.length };
   } });
@@ -326,7 +380,7 @@ test('focused chat, recent messages and expired in-flight replies suppress autom
 
 test('discussion skips null and unsupported actions without dropping speech', async () => {
   const actions = [];
-  const group = new PetGroup(catalog, { turnDelay: 0, reply(pet, { discussion }) {
+  const group = new PetGroup(catalog, { random: () => .9, turnDelay: 0, reply(pet, { discussion }) {
     return { text: pet.name, action: ['spin', 'spin', null, 'wave'][discussion.index] };
   } });
   await group.send('', ['tiaotiao', 'yunduo'], (...args) => actions.push(args), 2);
@@ -339,7 +393,7 @@ test('stopping and interjecting both discard late model responses and actions', 
   const actions = [];
   const record = (...args) => actions.push(args);
   let late, signal;
-  const group = new PetGroup(catalog, { turnDelay: 0, reply(pet, context, token) {
+  const group = new PetGroup(catalog, { random: () => .9, turnDelay: 0, reply(pet, context, token) {
     if (!context.discussion) return { text: '听你说' };
     signal = token;
     return new Promise(resolve => { late = resolve; });
@@ -468,7 +522,7 @@ test('approved stage history, audience rapport and distinct voices survive every
   const chat = (pet, text, userName = '') => buildChatPrompt(pet.profile, { role: pet, userName }, Object.keys(pet.actions),
     [{ role: 'user', text }]).instructions;
   const jump = chat(catalog.tiaotiao, '今天过得怎么样？');
-  for (const key of ['自称“跳跳”', '哦买嘎使', '奥体', '水泥地', '云幕剧场', '君超中心', '合影', '饭撒', '大盘', '互相拆台', 'ee99']) {
+  for (const key of ['自称“跳跳”', '哦卖噶使', '奥体', '水泥地', '云幕剧场', '君超中心', '合影', '饭撒', '大盘', '互相拆台', 'ee99']) {
     assert.ok(jump.includes(key), key);
   }
   assert.doesNotMatch(jump, /自称“跳跳公主”|审核稿|资料来源|用户确认|白纱裙/);
@@ -478,7 +532,7 @@ test('approved stage history, audience rapport and distinct voices survive every
   assert.match(cloud, /T 台/);
   assert.match(cloud, /雪糕/);
   assert.match(cloud, /白纱裙/);
-  assert.doesNotMatch(cloud, /哦买嘎使|公主的小得意|最亲近的好朋鸡/);
+  assert.doesNotMatch(cloud, /哦卖噶使|公主的小得意|最亲近的好朋鸡/);
 });
 
 test('4K requests select complete role-specific facts before general rosters', async () => {

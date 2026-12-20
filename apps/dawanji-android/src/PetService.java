@@ -133,14 +133,23 @@ public final class PetService extends Service {
             if(paused) return;
             Point area=new Point();
             wm.getDefaultDisplay().getSize(area);
-            pos.width=Math.min(app.dp(app.size()),Math.min(area.x,area.y)/2);
+            int count=0,index=0;
+            for(Pets.Role item:app.roles) if(app.selected(item.id)) {
+                if(item==role) index=count;
+                count++;
+            }
+            int columns=area.x>area.y?Math.max(2,(count+1)/2):2;
+            int rows=(count+columns-1)/columns;
+            int usableHeight=Math.max(1,area.y-app.dp(34));
+            pos.width=Math.min(app.dp(app.size()),Math.min(area.x/columns,usableHeight/rows*app.width/app.height));
             pos.height=pos.width*app.height/app.width;
             maxX=Math.max(0,area.x-pos.width);
             maxY=Math.max(0,area.y-pos.height-app.dp(34));
-            int index=app.roles.indexOf(role);
             boolean first=index%2==0;
-            clamp(Math.round(app.prefs.getFloat(role.id+"X",first?.08f:.92f)*maxX),
-                Math.round(app.prefs.getFloat(role.id+"Y",Math.max(.08f,(first?.65f:.78f)-(index/2)*.2f))*maxY));
+            float x=count<=2?(first?.08f:.92f):(float)(index%columns)/(columns-1);
+            float y=count<=2?(first?.65f:.78f):1f-(float)(index/columns)/(rows-1);
+            clamp(Math.round(app.prefs.getFloat(role.id+"X",x)*maxX),
+                Math.round(app.prefs.getFloat(role.id+"Y",y)*maxY));
             if(place(sprite,pos)) {
                 sprite.play("idle");
                 schedule();

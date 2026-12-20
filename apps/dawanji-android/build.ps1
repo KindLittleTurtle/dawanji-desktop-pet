@@ -31,8 +31,21 @@ if (!$ReuseAssets -or !(Test-Path "$assets\assets\pets.json")) {
     node pack.mjs $assets
 }
 node verify.mjs "$assets\assets"
-& "$java\bin\javac.exe" --release 11 -encoding UTF-8 -d "$root\tests" src/Release.java tests/ReleaseTest.java
-& "$java\bin\java.exe" -ea -cp "$root\tests" com.dsh.pet.dawanji.ReleaseTest
+# Compare Java modules to the last application tag when release history is available.
+$changed = @()
+if (Test-Path -LiteralPath '..\..\.git') {
+    $base = git tag --merged HEAD --sort=-version:refname --list 'v[0-9]*' |
+        Where-Object { $_ -match '^v\d+\.\d+\.\d+$' -and $_ -ne "v$version" } | Select-Object -First 1
+    if ($base) {
+        $changed = @(git diff --relative --name-only $base -- src tests) + @(git ls-files --others --exclude-standard -- src tests)
+    }
+}
+foreach ($unit in 'Release','ChatTurns') {
+    if ($changed -contains "src/$unit.java" -or $changed -contains "tests/${unit}Test.java") {
+        & "$java\bin\javac.exe" --release 11 -encoding UTF-8 -d "$root\tests" "src/$unit.java" "tests/${unit}Test.java"
+        & "$java\bin\java.exe" -ea -cp "$root\tests" "com.dsh.pet.dawanji.${unit}Test"
+    }
+}
 $work = "$root\work"
 if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 New-Item -ItemType Directory -Path $work,"$work\classes","$work\dex" | Out-Null

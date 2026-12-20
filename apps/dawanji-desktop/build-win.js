@@ -17,7 +17,13 @@ for (const file of ['multiUser.nsh', 'assistedInstaller.nsh']) {
   const source = fs.readFileSync(target, 'utf8');
   const readFolder = /ReadRegStr (\$per(?:User|Machine)InstallationFolder) HK(?:CU|LM) "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation/g;
   if (source.match(readFolder)?.length !== 2) throw new Error(`请核对 ${file} 中的安装路径读取逻辑`);
-  const patched = source.replace(readFolder, (line, folder) => `${line}\n    !insertmacro DawanjiDestination ${folder}`);
+  let patched = source.replace(readFolder, (line, folder) => `${line}\n    !insertmacro DawanjiDestination ${folder}`);
+  if (file === 'assistedInstaller.nsh') {
+    // electron-builder's customUninstallPage hook runs after the uninstall section.
+    const start = '!insertmacro MUI_UNPAGE_INSTFILES';
+    if (source.split(start).length !== 2) throw new Error('请核对卸载页顺序');
+    patched = patched.replace(start, '!insertmacro DawanjiUninstallPage\n  ' + start);
+  }
   fs.writeFileSync(target, patched);
 }
 nsis.nsisTemplatesDir = templates;

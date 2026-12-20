@@ -27,7 +27,8 @@ let state;
 let selected;
 let detailsId;
 let messageSignature;
-let previewRow;
+const previews = new Map();
+const maxMembers = 8;
 
 function status(text) {
   document.getElementById(dialog.open ? 'settingsStatus' : 'status').textContent =
@@ -84,6 +85,7 @@ window.pets.onShowConsole(id => {
     paintSelection();
   }
   showPage(consolePage);
+  cards.get(selected)?.card.scrollIntoView({ block: 'nearest' });
 });
 for (const button of roleCommands.querySelectorAll('[data-tool]')) {
   button.addEventListener('click', () => act(() => window.pets.openTool(selected, button.dataset.tool)));
@@ -94,6 +96,7 @@ function createCard(pet) {
   card.dataset.petId = pet.id;
   const switchRole = element('button', '', 'role-select');
   switchRole.type = 'button';
+  switchRole.title = pet.name;
   const copy = element('span', '', 'role-copy');
   const visible = element('span', '', 'role-visible');
   copy.append(element('strong', pet.name, 'role-name'), visible);
@@ -101,10 +104,11 @@ function createCard(pet) {
   switchRole.addEventListener('click', () => { selected = pet.id; paintSelection(); });
   const member = element('input', '', 'role-member');
   member.type = 'checkbox';
-  member.checked = true;
+  member.checked = [...cards.values()].filter(entry => entry.member.checked).length < maxMembers;
   member.setAttribute('aria-label', `${pet.name}加入群聊`);
   member.addEventListener('change', paintChat);
   const choice = element('label');
+  choice.title = pet.name;
   choice.append(member, element('span', pet.name));
   card.append(switchRole);
   return { card, visible, switchRole, member, choice, name: pet.name, avatar: pet.avatar };
@@ -114,8 +118,8 @@ function paintChat() {
   if (!state) return;
   const participants = Array.from(cards.values()).filter(({ member }) => member.checked);
   const active = state.discussion;
-  const ready = participants.length >= 2 && participants.length <= 8;
-  send.disabled = (!active && state.busy) || !participants.length;
+  const ready = participants.length >= 2 && participants.length <= maxMembers;
+  send.disabled = (!active && state.busy) || !participants.length || participants.length > maxMembers;
   send.textContent = active ? '插话' : state.busy ? '回复中…' : '发送';
   input.placeholder = active ? '发送消息即可结束对聊，加入话题…' : '发消息，或给它们一个话题…';
   discuss.disabled = !active && (state.busy || !ready);
@@ -123,12 +127,12 @@ function paintChat() {
   discuss.classList.toggle('running', Boolean(active));
   rounds.hidden = Boolean(active);
   rounds.disabled = !ready || state.busy;
-  for (const { member } of cards.values()) member.disabled = Boolean(active);
+  for (const { member } of cards.values()) member.disabled = Boolean(active) || (!member.checked && participants.length >= maxMembers);
   progress.textContent = active ? `${active.index + 1}/${active.total} · ${active.name}`
+    : cards.size > maxMembers ? `已选 ${participants.length}/${maxMembers} 位`
     : !ready ? '选 2–8 位角色' : state.provider.hasKey && state.provider.enabled ? '' : '离线演示';
   discuss.title = active ? '停止后保留本次对话' : `每轮每位角色说一次，共 ${participants.length * Number(rounds.value)} 次回复`;
-  if (previewRow) return;
-  if (state.messages.length) paintMessages();
+  if (state.messages.length || previews.size) paintMessages();
   else {
     messageSignature = undefined;
     paintEmptyChat(participants);
@@ -220,13 +224,15 @@ function showReasoning(row, text) {
 }
 
 window.pets.onGroupPreview(part => {
-  if (!state?.busy) return;
+  if (!state?.responding?.includes(part.petId)) return;
   const atEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
+  let previewRow = previews.get(part.petId);
   if (!previewRow) {
     if (state.messages.length) paintMessages();
     messages.querySelector('.empty-chat')?.remove();
     previewRow = messageRow({ ...part, role: 'pet' });
     previewRow.classList.add('streaming');
+    previews.set(part.petId, previewRow);
     messages.append(previewRow);
   }
   window.renderMarkdown(previewRow.querySelector('.text'), part.text || '正在思考…');
@@ -241,13 +247,16 @@ function paintMessages() {
   const atEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
   messages.replaceChildren();
   for (const item of state.messages) messages.append(messageRow(item));
+  messages.append(...previews.values());
   if (atEnd) messages.scrollTop = messages.scrollHeight;
 }
 
 function paint(next) {
-  if (previewRow && (!next.busy || JSON.stringify(next.messages) !== JSON.stringify(state.messages))) {
-    previewRow.remove();
-    previewRow = null;
+  for (const [id, row] of previews) {
+    if (!next.responding?.includes(id)) {
+      row.remove();
+      previews.delete(id);
+    }
   }
   state = next;
   const listed = new Set(state.pets.map(({ id }) => id));
@@ -456,15 +465,13 @@ document.getElementById('reloadCharacters').addEventListener('click', async () =
 });
 const roleCheck = document.getElementById('roleCheck');
 const roleInstall = document.getElementById('roleInstall');
-const roleRestore = document.getElementById('roleRestore');
 const roleStatus = document.getElementById('roleStatus');
 function showRoleVersion() {
   document.getElementById('roleVersion').textContent = '角色内容 · ' + (state.roleRevision ? 'R' + state.roleRevision : '本地版');
-  roleRestore.disabled = !state.roleRevision;
 }
-for (const [button, action] of [[roleCheck,'check'],[roleInstall,'install'],[roleRestore,'restore']]) {
+for (const [button, action] of [[roleCheck,'check'],[roleInstall,'install']]) {
   button.addEventListener('click', async () => {
-    roleCheck.disabled = roleInstall.disabled = roleRestore.disabled = true;
+    roleCheck.disabled = roleInstall.disabled = true;
     roleStatus.textContent = action === 'check' ? '正在检查官方角色包…' : '正在切换角色内容…';
     try {
       const result = await window.pets.roleUpdate(action);

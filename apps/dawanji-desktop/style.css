@@ -102,11 +102,14 @@ svg {
 .chat { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 .chat-header, .dialog-header { justify-content: space-between; }
 .chat-header { padding: 10px 16px 10px 20px; border-bottom: 1px solid var(--line); }
-#groupMembers { display: flex; flex-wrap: wrap; gap: 6px; max-height: 74px; overflow: auto; }
+#groupMembers { display: flex; flex-wrap: wrap; gap: 6px; max-height: 62px; overflow: auto; scroll-snap-type: y mandatory; }
+#groupMembers label { scroll-snap-align: start; }
 #groupMembers label { display: flex; align-items: center; gap: 6px; padding: 5px 10px; font-size: 12px; background: var(--surface); border-radius: 8px; color: var(--muted); cursor: pointer; min-width: 0; }
 #groupMembers label:has(:checked) { background: #2b3744; color: #e5f1ff; }
 #groupMembers span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.role-member { margin: 0; }
+.role-member { margin: 0; flex: none; }
+#groupMembers label:has(:disabled:not(:checked)) { opacity: .6; cursor: default; }
+#roleStatus, .message-body > strong { overflow-wrap: anywhere; }
 .chat-header button { font-size: 12px; }
 #messages { overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 13px; padding: 18px 21px; }
 .message { display: flex; align-items: start; gap: 8px; max-width: min(92%, 620px); }

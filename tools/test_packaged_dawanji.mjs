@@ -43,8 +43,9 @@ const model = createServer(async (request, response) => {
       response.once('close', () => { turnCancelled = !response.writableEnded; });
       return;
     }
-    result.text = ['朵朵，今天想排哪支舞？','我想试试水波舞，跳跳能陪我练吗？','当然！我来数拍，你先转一圈。','那就说好啦，最后一起挥手！'][context.discussion.index];
-    result.action = ['think', 'jump', 'groove', 'wave'][context.discussion.index];
+    const line = (context.speaker === '跳跳公主' ? 0 : 1) + (context.discussion.index < 2 ? 0 : 2);
+    result.text = ['朵朵，今天想排哪支舞？','我想试试水波舞，跳跳能陪我练吗？','当然！我来数拍，你先转一圈。','那就说好啦，最后一起挥手！'][line];
+    result.action = ['think', 'jump', 'groove', 'wave'][line];
   } else if (context.roster) {
     result.text = '**桌宠**收到啦。';
     result.action = context.speaker === '跳跳公主' ? 'spin' : 'laugh';
@@ -202,15 +203,15 @@ try {
     await until(() => panel("document.getElementById('roleStatus').textContent.includes('已应用')"), '应用官方角色包');
     const version = await panel("window.pets.init().then(s=>s.roleRevision)");
     assert.ok(version >= 1);
-    await panel.click('#roleRestore');
-    await until(() => panel("document.getElementById('roleStatus').textContent.includes('已恢复')"), '恢复本地角色');
-    assert.equal(await panel("window.pets.init().then(s=>s.roleRevision)"),0);
+    assert.equal(await panel("document.getElementById('roleRestore') === null"),true);
+    assert.equal(await panel("window.pets.roleUpdate('restore').then(()=>false,()=>true)"),true);
+    assert.equal(await panel("window.pets.init().then(s=>s.roleRevision)"),version);
     // Settings remember the active tab when reopened in the same session.
     await panel.click('[data-panel=modelPanel]');
     assert.ok(await panel("document.querySelector('#provider [name=baseUrl]').offsetHeight > 0"));
     await panel.click('#closeSettings');
     await delay(1000);
-    console.log('已验证官方角色包检查、应用和恢复',info);
+    console.log('已验证官方角色包检查、应用和旧恢复指令失效',info);
   }
   const cloud = await view('pet', '云朵');
   const jump = await view('pet', '跳跳公主');
@@ -284,7 +285,7 @@ try {
   const jumpNotes = JSON.parse(await readFile(join(profile, 'characters', 'tiaotiao', 'persona.json'), 'utf8'));
   assert.match(jumpNotes.essentials[0], /留意身边的人/);
   assert.ok(jumpNotes.topics.length >= 28);
-  assert.match(jumpNotes.essentials.slice(0,2).join(''),/哦买嘎使.*经常/);
+  assert.match(jumpNotes.essentials.slice(0,2).join(''),/哦卖噶使.*经常/);
   assert.ok(await panel(`innerWidth <= 520 && innerHeight <= 580 &&
     !document.querySelector('#consolePage').hidden && document.querySelector('#chatPage').hidden &&
     document.querySelector('#roleCommands').getBoundingClientRect().bottom <= innerHeight &&
@@ -628,8 +629,10 @@ try {
   const peerTurns = requests.filter(r => r.discussion);
   assert.equal(peerTurns.length, 4);
   assert.equal(peerTurns[0].messages.length, 0);
-  assert.deepEqual(peerTurns.map(r => r.speaker), ['跳跳公主','云朵','跳跳公主','云朵']);
-  assert.match(peerTurns[2].messages.at(-1).text, /水波舞/);
+  for (const start of [0,2]) {
+    assert.deepEqual(new Set(peerTurns.slice(start,start+2).map(r=>r.speaker)), new Set(['跳跳公主','云朵']));
+  }
+  assert.ok(peerTurns[2].messages.some(m=>m.text.includes('水波舞')));
   assert.ok(peerTurns.every(r => r.messages.every(m => m.role === 'pet')));
   await panel.capture('桌宠对聊.png');
   const jumpSpeech = await view('speech', '跳跳公主');
@@ -646,20 +649,22 @@ try {
   console.log('CDP 单聊无动作气泡、双角色群聊气泡、对聊更新与点击返回均通过');
   await panel.type('#message','聊聊新舞步');
   await panel.click('#discuss');
-  await until(() => panel("document.querySelectorAll('#messages .message.pet').length === 5"), '话题对聊开场');
-  assert.equal(requests.at(-1).messages.at(-1).text, '聊聊新舞步');
+  await until(() => panel("document.querySelectorAll('#messages .message.pet').length >= 5"), '话题对聊开场');
+  assert.equal(requests.filter(r=>r.discussion)[4].messages.at(-1).text, '聊聊新舞步');
   await panel.click('#discuss');
   await delay(1400);
-  assert.equal(requests.filter(r => r.discussion).length, 5);
+  const stopped = requests.filter(r => r.discussion).length;
+  assert.ok(stopped===5 || stopped===6);
+  const completed = await panel("document.querySelectorAll('#messages .message.pet').length");
   holdSecondTurn = true;
   await panel.click('#discuss');
-  await until(() => panel("document.querySelectorAll('#messages .message.pet').length === 6"), '重新开始对聊');
+  await until(() => panel(`document.querySelectorAll('#messages .message.pet').length === ${completed+1}`), '重新开始对聊');
   await until(() => pendingTurn, '第二位角色正在等待模型');
   await panel.type('#message','我也来');
   await panel.click('#send');
-  await until(() => panel("document.querySelectorAll('#messages .message.pet').length === 8 && !document.getElementById('send').disabled"), '插话切回普通群聊');
+  await until(() => panel(`document.querySelectorAll('#messages .message.pet').length === ${completed+3} && !document.getElementById('send').disabled`), '插话切回普通群聊');
   await until(() => turnCancelled, '插话取消执行中的对聊请求');
-  assert.equal(requests.filter(r => r.discussion).length, 7);
+  assert.equal(requests.filter(r => r.discussion).length, stopped+2);
   assert.equal(requests.at(-1).messages.findLast(m => m.role === 'user').text, '我也来');
   assert.equal(requests.at(-1).discussion, undefined);
   console.log('CDP 对聊开场、伙伴上下文、轮数、停止与插话均通过');

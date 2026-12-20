@@ -90,7 +90,11 @@ function readCharacter(root, id, isBundled) {
       const legacyFile = characterFile(path.dirname(definition), defaults.personaFile, true);
       const legacy = fs.readFileSync(legacyFile, 'utf8');
       for (const line of legacy.split(/\r?\n/)) canonical.add(line.trim());
-      if (id === 'tiaotiao') for (const line of legacyJumpLines()) canonical.add(line.trim());
+      if (id === 'tiaotiao') for (const line of legacyJumpLines()) {
+        canonical.add(line.trim());
+        // Older Markdown exports used this spelling. Do not import it as a user's note.
+        if (line.includes('哦卖噶使')) canonical.add(line.trim().replaceAll('哦卖噶使', '哦买噶使'));
+      }
       for (const line of defaults.previousPersonaLines || []) canonical.add(line);
     }
     if (isBundled) persona = baseline;
@@ -173,12 +177,17 @@ function writeJson(filename, value) {
   fs.writeFileSync(filename, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
 }
 
-// Hash the public 1.1.1 defaults only. User additions in extra are independent.
-const previousJumpHash = '129d8947fa8292495459e7dc635f90382a82aa3c9993c4bd342419a268822967';
+// Only replace known public defaults. User additions in extra are independent.
+const previousJumpHashes = new Set([
+  '129d8947fa8292495459e7dc635f90382a82aa3c9993c4bd342419a268822967',
+  'a99fee55ba0f66065d9d9ca9094f8eeaf50610c4feaca629c4a7fd64e7f10fa0',
+  'e97830418a0236753753c3720b7a8bf50d375fef0a7450926d8c5e812f014ca1',
+  '4760b2ac0851d772296e5aa1a0a2bee775e1415abaabdec8283fa45d86a1ff53', // 1.1.6 / R2
+]);
 function upgradeJumpDefaults(target, data) {
   const { essentials, topics, proactiveBrief } = data;
   const current = createHash('sha256').update(JSON.stringify([essentials, topics, proactiveBrief])).digest('hex');
-  if (data.version !== 1 || ![previousJumpHash, 'a99fee55ba0f66065d9d9ca9094f8eeaf50610c4feaca629c4a7fd64e7f10fa0', 'e97830418a0236753753c3720b7a8bf50d375fef0a7450926d8c5e812f014ca1'].includes(current)) return;
+  if (data.version !== 1 || !previousJumpHashes.has(current)) return;
   readProfile(data);
   const temp = target + '.' + process.pid + '.tmp';
   writeJson(temp, { ...data, ...jumpProfile() });

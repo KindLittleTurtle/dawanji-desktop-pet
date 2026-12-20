@@ -204,11 +204,18 @@ function createUpdater(root, fetchImpl = fetch) {
     }
     return { catalog, errors };
   }
+  let unavailable = false;
   function load(local) {
-    try { return apply(local, read()); }
-    catch { return { catalog: local.catalog, errors: [...local.errors, {id:'角色包',message:'缓存不可用，已使用本地角色。请恢复内置后重试。'}] }; }
+    try {
+      const result = apply(local, read());
+      unavailable = false;
+      return result;
+    } catch {
+      unavailable = true;
+      return { catalog: local.catalog, errors: [...local.errors, {id:'角色包',message:'缓存不可用，已使用本地角色。请重新检查角色更新。'}] };
+    }
   }
-  function revision() { try { return read()?.revision || 0; } catch { return 0; } }
+  function revision() { try { return unavailable ? 0 : read()?.revision || 0; } catch { return 0; } }
   function save(data) {
     if (!data) return fs.rmSync(marker, { force: true });
     fs.mkdirSync(root, {recursive:true});
@@ -234,12 +241,15 @@ function createUpdater(root, fetchImpl = fetch) {
     }
   }
   function activate(data, local, refresh) {
-    if (data) apply(local, validate(data));
+    check(data);
+    apply(local, validate(data));
     let before;
     try { before = read(); } catch { before = null; }
-    if (data) check(data.revision > (before?.revision || 0), '当前角色包已是最新版');
+    check(unavailable || data.revision > (before?.revision || 0), '当前角色包已是最新版');
+    const wasUnavailable = unavailable;
     save(data);
-    try { refresh(); } catch (error) { save(before); throw error; }
+    unavailable = false;
+    try { refresh(); } catch (error) { unavailable = wasUnavailable; save(before); throw error; }
   }
   return { revision, load, prepare, activate, latest: mirror => latest(fetchImpl, mirror),
     bytes: data => data.roles.filter(role => needs(role) && !fs.existsSync(mediaPath(role))).reduce((n,r)=>n+r.desktop.size,0) };

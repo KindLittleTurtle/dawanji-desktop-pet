@@ -68,6 +68,17 @@ public final class MainActivity extends Activity {
         scroll.addView(row);
         add(parent,scroll,-2,top,false);
     }
+    void roleButton(LinearLayout row,TextView button) {
+        button.setSingleLine();
+        button.setMinHeight(dp(48));
+        button.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        button.setPadding(dp(8),0,dp(8),0);
+        if(app.roles.size()<3) add(row,button,-2,0,true);
+        else {
+            button.setMaxWidth(dp(176));
+            row.addView(button,new LinearLayout.LayoutParams(-2,-2,1));
+        }
+    }
     void card(LinearLayout v) {
         v.setBackground(round(WHITE,22));
         v.setPadding(dp(17),dp(14),dp(17),dp(14));
@@ -124,7 +135,7 @@ public final class MainActivity extends Activity {
                 app.prefs.edit().putBoolean(app.selection(role.id),!app.selected(role.id)).apply();
                 status();
             });
-            add(choices,item,-2,0,true);
+            roleButton(choices,item);
         }
         run=button("",TEAL,WHITE,this::startOrStop);
         run.setTextSize(17);
@@ -137,7 +148,7 @@ public final class MainActivity extends Activity {
         roleRow(page,chats,14);
         for(Pets.Role role:app.roles) {
             String name=role.name.equals("跳跳公主")?"跳跳":role.name;
-            add(chats,button(name+"单聊",WHITE,TEAL,()->chat(Collections.singletonList(role))),-2,0,true);
+            roleButton(chats,button(name+"单聊",WHITE,TEAL,()->chat(Collections.singletonList(role))));
             if(app.roles.size()<=2 || role!=app.roles.get(app.roles.size()-1)) chats.addView(new Space(this),dp(7),1);
         }
         boolean separateGroup=app.roles.size()>2;
@@ -195,14 +206,7 @@ public final class MainActivity extends Activity {
         add(updates,label("通过 GitHub 检查安卓版本，自动检查每天最多一次。",12,SUB,false),-2,0,false);
         TextView packStatus=label(app.packs.revision>0?"角色包 R"+app.packs.revision:"角色内容 · 内置版",14,SUB,false);
         add(updates,packStatus,-2,14,false);
-        LinearLayout tools=box(true);
-        add(tools,button("检查角色更新",MINT,TEAL,()->app.packs.check(this,packStatus)),-2,0,true);
-        tools.addView(new Space(this),dp(8),1);
-        add(tools,button("恢复内置",WHITE,TEAL,()->{
-            new AlertDialog.Builder(this).setTitle("恢复内置角色？").setMessage("暂时移除额外角色并恢复内置设定，保留你的设置。")
-                .setNegativeButton("取消",null).setPositiveButton("恢复",(d,i)->app.packs.change(this,packStatus,null)).show();
-        }),-2,0,true);
-        add(updates,tools,-2,8,false);
+        add(updates,button("检查角色更新",MINT,TEAL,()->app.packs.check(this,packStatus)),-2,8,false);
         add(updates,label("手动从官方 GitHub 更新设定、关系网、气泡、动作和新角色，无需重装。",12,SUB,false),-2,6,false);
         LinearLayout more=box(true);
         add(more,button("重置位置",Color.TRANSPARENT,SUB,()->{
@@ -307,7 +311,7 @@ public final class MainActivity extends Activity {
         grid.setColumnCount(3);
         scroll.addView(grid);
         add(pane,scroll,224,0,false);
-        for(Pets.Role r:app.roles) add(tabs,button(r.name,MINT,TEAL,()->{
+        for(Pets.Role r:app.roles) roleButton(tabs,button(r.name,MINT,TEAL,()->{
             grid.removeAllViews(); stage.removeAllViews();
             Pets.Sprite s=app.new Sprite(r);
             stage.addView(s,new FrameLayout.LayoutParams(dp(137),dp(148),Gravity.CENTER));
@@ -317,8 +321,10 @@ public final class MainActivity extends Activity {
                 p.width=0;
                 grid.addView(b,p);
             }
-        }),-2,0,true);
-        tabs.getChildAt(app.roles.indexOf(initial)).performClick();
+        }));
+        View initialTab=tabs.getChildAt(app.roles.indexOf(initial));
+        initialTab.performClick();
+        initialTab.post(()->initialTab.requestRectangleOnScreen(new Rect(0,0,initialTab.getWidth(),initialTab.getHeight()),true));
         new AlertDialog.Builder(this).setView(pane).setPositiveButton("完成",null).show();
     }
     EditText field(LinearLayout parent,String hint,String value) {
@@ -405,12 +411,14 @@ public final class MainActivity extends Activity {
         body.setPadding(dp(18),dp(8),dp(18),0);
         LinearLayout header=box(true);
         Map<Pets.Role,Pets.Sprite> speakers=new LinkedHashMap<>();
-        for(Pets.Role r:roles) {
+        if(roles.size()<=4) for(Pets.Role r:roles) {
             Pets.Sprite sprite=app.new Sprite(r);
             speakers.put(r,sprite);
-            if(roles.size()<=4) header.addView(sprite,dp(46),dp(50));
+            header.addView(sprite,dp(46),dp(50));
         }
         TextView heading=label(title,18,INK,true);
+        heading.setMaxLines(2);
+        heading.setEllipsize(TextUtils.TruncateAt.END);
         heading.setPadding(dp(8),0,0,0);
         add(header,heading,-2,0,true);
         add(body,header,-2,0,false);
@@ -436,21 +444,35 @@ public final class MainActivity extends Activity {
             app.requests.execute(()->{
                 try {
                     history.put(new JSONObject().put("role","user").put("text",question));
-                    for(Pets.Role r:roles) {
-                        if(closed.get()) break;
+                    String kind=solo?"chat":"group";
+                    ChatTurns.<Pets.Role,Runnable>run(roles,app.rng,app.chatReplies,closed::get,()->{
                         while(history.length()>12) history.remove(0);
-                        String kind=solo?"chat":"group";
-                        long started=SystemClock.elapsedRealtime();
-                        Ai.Reply answer=Ai.reply(app,r,kind,new JSONObject().put("speaker",r.name).put("messages",history));
-                        history.put(new JSONObject().put("role","pet").put("name",r.name).put("text",answer.text));
-                        app.ui.post(()->{
-                            if(!dialog.isShowing()) return;
-                            lines.append("\n\n"+r.name+"  ·  "+answer.text);
-                            Ai.delivered(r,kind,answer,started);
-                            if(answer.action!=null) speakers.get(r).play(answer.action);
-                            scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
-                        });
-                    }
+                        String snapshot=history.toString();
+                        return r->{
+                            long started=SystemClock.elapsedRealtime();
+                            Ai.Reply answer=Ai.reply(app,r,kind,new JSONObject().put("speaker",r.name).put("messages",new JSONArray(snapshot)));
+                            JSONObject message=new JSONObject().put("role","pet").put("name",r.name).put("text",answer.text);
+                            return ()->{
+                                history.put(message);
+                                app.ui.post(()->{
+                                    if(!dialog.isShowing()) return;
+                                    lines.append("\n\n"+r.name+"  ·  "+answer.text);
+                                    Ai.delivered(r,kind,answer,started);
+                                    // A large group shows the two most recent speakers, leaving room for the title.
+                                    if(roles.size()>4) {
+                                        Pets.Sprite active=speakers.remove(r);
+                                        if(active!=null) header.removeView(active);
+                                        else active=app.new Sprite(r);
+                                        if(speakers.size()==2) header.removeView(speakers.remove(speakers.keySet().iterator().next()));
+                                        speakers.put(r,active);
+                                        header.addView(active,header.getChildCount()-1,new LinearLayout.LayoutParams(dp(46),dp(50)));
+                                    }
+                                    if(answer.action!=null) speakers.get(r).play(answer.action);
+                                    scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
+                                });
+                            };
+                        };
+                    },Runnable::run);
                 } catch(Exception e) {
                     android.util.Log.d("Dawanji","chat failed "+e.getClass().getSimpleName());
                     app.ui.post(()->lines.append("\n\n暂时没有收到有效回复，请检查接口、模型和密钥。"));
@@ -465,15 +487,19 @@ public final class MainActivity extends Activity {
         protected void onMeasure(int w,int h) {
             super.onMeasure(w,h);
             int count=selected().size();
-            int size=Math.min(Math.min(dp(148),getMeasuredWidth()/(count+1)),dp(app.size()+20));
+            int columns=count<=4?count:(count+1)/2;
+            int size=Math.min(Math.min(count<=4?dp(148):dp(75),getMeasuredWidth()/(columns+1)),dp(app.size()+20));
             for(Pets.Sprite s:previews) s.measure(MeasureSpec.makeMeasureSpec(size,MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(size*13/12,MeasureSpec.EXACTLY));
         }
         protected void onLayout(boolean changed,int l,int t,int r,int b) {
             int count=selected().size(),i=0;
+            int columns=count<=4?count:(count+1)/2;
             for(Pets.Sprite s:previews) if(s.getVisibility()==VISIBLE) {
-                int x=(r-l)*(++i)/(count+1)-s.getMeasuredWidth()/2;
-                int y=b-t-dp(19);
+                int row=i/columns, inRow=Math.min(columns,count-row*columns);
+                int x=(r-l)*(i%columns+1)/(inRow+1)-s.getMeasuredWidth()/2;
+                int y=b-t-dp(19)-(count>4 && row==0?dp(84):0);
+                i++;
                 s.layout(x,y-s.getMeasuredHeight(),x+s.getMeasuredWidth(),y);
             }
             invalidate();

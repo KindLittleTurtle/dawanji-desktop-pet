@@ -13,7 +13,7 @@ function demoReply(pet, context = {}) {
   const turn = context.discussion;
   if (turn) {
     const lines = [
-      `${turn.next}，要不要一起排个小节目？`,
+      turn.next ? `${turn.next}，要不要一起排个小节目？` : '要不要一起排个小节目？',
       '好呀！开场你来数拍子，我转一圈怎么样？',
       '一、二、三……等一下，你转得比我的拍子还快！',
       '嘿嘿，那我这次慢一点，最后一起挥手吧。',
@@ -78,8 +78,10 @@ function replyRules(pet, context, purpose) {
       : group ? '只以你自己的身份加入群聊，不替用户或其他桌宠说话。动作资料只作内部背景，别主动复述记录或提到通知。只有用户直接问到相关动作时才自然作答，不猜测别人的想法。' : '你正在主动发一个简短气泡。写一两句轻柔的话，避免打断用户。',
     discussion ? [
       partner ? '接住最后一位伙伴刚说的具体内容，回应它的问题、接梗或给出不同想法，别重复原话。'
+        : previous?.role === 'pet' ? '顺着你刚才的话补充新细节，不要回答自己或重复开场。'
         : '有用户话题就和伙伴聊这个话题，否则结合自己的兴趣主动找伙伴开个话题。',
-      discussion.index === discussion.total - 1 ? '这是最后一句，自然收尾，不再提问。' : '可以邀请 discussion.next 接话，别每句都点名。',
+      discussion.closing || discussion.index === discussion.total - 1 ? '这是你的最后一句，自然收尾，不再提问。'
+        : discussion.next ? '可以邀请 discussion.next 接话，别每句都点名。' : '不要指定下一位发言人。',
     ].join('') : group && partner ? '也可以接上一位伙伴的话，再补充自己的看法，不要重复回答。' : '',
     `只输出 {"text":"你的回复","action":"动作 ID 或 null"}。动作 ID 只能选：${actions.join('、') || 'null'}。`,
   ].join('\n');
@@ -145,13 +147,15 @@ async function modelReply(pet, context, config, purpose = 'group') {
 }
 
 class PetGroup {
-  constructor(catalog, { reply = demoReply, displayName = pet => pet.name, onChanged = () => {}, clock = Date.now, turnDelay = 1200 } = {}) {
+  constructor(catalog, { reply = demoReply, displayName = pet => pet.name, onChanged = () => {}, clock = Date.now, turnDelay = 1200, random = Math.random } = {}) {
     this.catalog = catalog;
     this.displayName = displayName;
     this.reply = reply;
     this.onChanged = onChanged;
     this.clock = clock;
     this.turnDelay = turnDelay;
+    this.random = random;
+    this.responding = new Set();
     this.discussion = null;
     this.messages = [];
     this.activities = [];
@@ -160,7 +164,7 @@ class PetGroup {
 
   snapshot() {
     return { messages: this.messages.slice(), activities: this.activities.slice(), busy: this.busy,
-      discussion: this.discussion?.progress || null };
+      responding: [...this.responding], discussion: this.discussion?.progress || null };
   }
 
   publish() {
@@ -186,9 +190,24 @@ class PetGroup {
     if (!current) return false;
     this.discussion = null;
     this.busy = false;
+    this.responding.clear();
     current.controller.abort();
     this.publish();
     return true;
+  }
+
+  planTurns(ids, rounds) {
+    const batches = [];
+    for (let round = 0; round < rounds; round++) {
+      const order = [...ids];
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(this.random() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      // Only adjacent speakers from this round can start together.
+      while (order.length) batches.push(order.splice(0, order.length > 1 && this.random() < 1/3 ? 2 : 1));
+    }
+    return batches;
   }
 
   async send(raw, participants, onReply = () => {}, rounds = 0) {
@@ -202,51 +221,59 @@ class PetGroup {
     if (!rounds && this.discussion) this.stopDiscussion();
     if (this.busy) throw new Error('请等本轮回复结束');
     if (text) this.messages = [...this.messages, { role: 'user', name: '你', text }].slice(-40);
-    const previous = this.messages.findLast(message => message.role !== 'error');
-    if (rounds && previous?.petId === ids[0]) ids.push(ids.shift());
+    const batches = this.planTurns(ids, rounds || 1);
     const total = ids.length * (rounds || 1);
     const session = rounds ? { controller: new AbortController(), progress: null } : null;
     const signal = session?.controller.signal;
     this.discussion = session;
     this.busy = true;
     try {
-      for (let index = 0; index < total; index++) {
+      let index = 0;
+      for (const [batchIndex, batch] of batches.entries()) {
         if (session && index > 0 && this.turnDelay) {
           try { await pause(this.turnDelay, undefined, { signal }); }
           catch (error) { if (signal.aborted) break; throw error; }
         }
         if (signal?.aborted) break;
-        const id = ids[index % ids.length];
-        const pet = this.catalog[id];
-        const name = this.displayName(pet);
-        const roster = ids.map(member => this.displayName(this.catalog[member]));
-        if (session) session.progress = { index, total, name };
+        const nameOf = id => this.displayName(this.catalog[id]);
+        const next = batches[batchIndex + 1];
+        const history = this.messages.filter(message => message.role !== 'error').slice(-12)
+          .map(({ name, text, role }) => ({ name, role, text }));
+        this.responding = new Set(batch);
+        if (session) session.progress = { index, total, name: batch.map(nameOf).join('、') };
         this.publish();
-        const activities = this.recentActions(id, ids);
-        try {
-          const result = await this.reply(pet, {
-            roster, speaker: name,
-            ...(session ? { discussion: { index, total, next: roster[(index + 1) % ids.length] } } : {}),
-            messages: this.messages.filter((message) => message.role !== 'error').slice(-12)
-              .map(({ name, text: content, role }) => ({ name, role, text: content })),
-            activities,
-          }, signal);
-          if (signal?.aborted) break;
-          this.messages.push({ role: 'pet', petId: id, name: this.displayName(pet), text: result.text,
-            ...(result.reasoning ? { reasoning: result.reasoning } : {}),
-            ...(result.searches ? { searches: result.searches } : {}) });
-          onReply(id, result.action && Object.hasOwn(pet.actions, result.action) ? result.action : null, result.text);
-        } catch (error) {
-          if (signal?.aborted) break;
-          this.messages.push({ role: 'error', petId: id, name: this.displayName(pet), text: error.message || '回复失败' });
-          if (session) { this.messages = this.messages.slice(-40); break; }
-        }
-        this.messages = this.messages.slice(-40);
-        this.publish();
+        let failed = false;
+        await Promise.all(batch.map(async (id, offset) => {
+          const pet = this.catalog[id];
+          const name = nameOf(id);
+          try {
+            const result = await this.reply(pet, {
+              roster: ids.map(nameOf), speaker: name, messages: history, activities: this.recentActions(id, ids),
+              ...(session ? { discussion: { index: index + offset, total, closing: !next,
+                next: batch.length === 1 && next?.length === 1 && next[0] !== id ? nameOf(next[0]) : undefined } } : {}),
+            }, signal);
+            if (signal?.aborted) return;
+            this.messages.push({ role: 'pet', petId: id, name, text: result.text,
+              ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+              ...(result.searches ? { searches: result.searches } : {}) });
+            onReply(id, result.action && Object.hasOwn(pet.actions, result.action) ? result.action : null, result.text);
+          } catch (error) {
+            if (signal?.aborted) return;
+            failed = true;
+            this.messages.push({ role: 'error', petId: id, name, text: error.message || '回复失败' });
+          }
+          this.responding.delete(id);
+          if (session && this.responding.size) session.progress = { index: index + 1, total, name: [...this.responding].map(nameOf).join('、') };
+          this.messages = this.messages.slice(-40);
+          this.publish();
+        }));
+        if (signal?.aborted || (session && failed)) break;
+        index += batch.length;
       }
     } finally {
       // A new user message may already own the chat after a cancellation.
       if (!signal?.aborted) {
+        this.responding.clear();
         this.discussion = null;
         this.busy = false;
         this.publish();

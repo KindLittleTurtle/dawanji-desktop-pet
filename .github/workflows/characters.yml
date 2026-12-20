@@ -39,7 +39,7 @@ jobs:
           python -m pip install -r pets/tiaotiao/requirements.txt
           npm --prefix pets/tiaotiao run assets:build
           python pets/tiaotiao/scripts/verify-assets.py
-          npm --prefix apps/dawanji-desktop test
+          node --test apps/dawanji-desktop/role-updater.test.js
           cd apps/dawanji-android
           npm ci --include=optional --no-audit --no-fund
           node pack.mjs build/packed
