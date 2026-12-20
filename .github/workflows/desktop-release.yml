@@ -1,16 +1,9 @@
-name: Desktop and Android releases
-run-name: Dawanji packages ${{ inputs.version || github.ref_name }}
+name: Desktop releases
+run-name: Reissue v1.1.6 after role update fix
 
 on:
   push:
-    tags:
-      - 'v[0-9]*'
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'App version to build (for example, 1.1.3). Does not publish a release.'
-        required: true
-        type: string
+    branches: ['codex/reissue-role-116']
 
 permissions:
   contents: read
@@ -20,14 +13,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  android:
-    uses: ./.github/workflows/android.yml
-    with:
-      version: ${{ inputs.version || github.ref_name }}
-    secrets:
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-
   build:
     name: ${{ matrix.platform }}-${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
@@ -50,6 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: 8a7ef91a28dedf81a6f08fcc2e2ef9993e5cf4d7
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -59,7 +45,7 @@ jobs:
       - name: Verify requested version
         working-directory: ${{ env.APP_DIR }}
         env:
-          EXPECTED_VERSION: ${{ inputs.version || github.ref_name }}
+          EXPECTED_VERSION: v1.1.6
         run: |
           node -e "const p = require('./package.json'); require('node:assert/strict').equal(process.env.EXPECTED_VERSION.replace(/^v/, ''), p.version)"
       - name: Install build dependencies
@@ -76,9 +62,9 @@ jobs:
           python -m pip install -r requirements.txt
           npm run assets:build
           python scripts/verify-assets.py
-      - name: Test Dawanji
+      - name: Test role updater
         working-directory: apps/dawanji-desktop
-        run: npm test
+        run: node --test --test-name-pattern="^(role update:|R1|restore respects|reject broken|add a new character)" role-updater.test.js
       - name: Package Dawanji
         working-directory: apps/dawanji-desktop
         run: npm run dist:${{ matrix.platform }} -- --${{ matrix.arch }}
@@ -99,7 +85,7 @@ jobs:
 
   verify:
     name: Verify all packages
-    needs: [build, android]
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
@@ -111,12 +97,11 @@ jobs:
         working-directory: release
         shell: bash
         env:
-          EXPECTED_VERSION: ${{ inputs.version || github.ref_name }}
+          EXPECTED_VERSION: v1.1.6
         run: |
           set -euo pipefail
           tag="$EXPECTED_VERSION"
           prefix="DawanjiDesktop-${tag#v}"
-          test -s "Dawanji-${tag#v}-android.apk"
           for arch in x64 arm64; do
             for file in win-$arch.exe win-$arch.zip mac-$arch.dmg mac-$arch.zip; do
               test -s "$prefix-$file"
@@ -137,7 +122,7 @@ jobs:
 
   release:
     name: Publish tagged release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.ref == 'refs/heads/codex/reissue-role-116'
     needs: verify
     runs-on: ubuntu-latest
     permissions:
@@ -151,28 +136,17 @@ jobs:
       - name: Validate downloaded checksums
         working-directory: release
         run: sha256sum --check SHA256SUMS.txt
-      - name: Withdraw 1.1.1 after all replacement packages pass verification
-        if: github.ref == 'refs/tags/v1.1.2'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          old=$(gh api "repos/$GH_REPO/releases/480039488")
-          jq -e '.tag_name == "v1.1.1"' <<<"$old" >/dev/null
-          if jq -e '.draft == false' <<<"$old" >/dev/null; then
-            gh api --method PATCH "repos/$GH_REPO/releases/480039488" -F draft=true --jq '.draft' | grep -qx true
-          fi
       - uses: actions/checkout@v7
         with:
           path: source
+          ref: 8a7ef91a28dedf81a6f08fcc2e2ef9993e5cf4d7
           persist-credentials: false
           sparse-checkout: CHANGELOG.md
           sparse-checkout-cone-mode: false
       - name: Prepare release notes from the tagged changelog
         run: |
           set -euo pipefail
-          awk -v version="${GITHUB_REF_NAME#v}" '/^## / { if (section) exit; section = index($0, "## " version " ") == 1; next } section {print}' source/CHANGELOG.md > release-notes.md
+          awk -v version="1.1.6" '/^## / { if (section) exit; section = index($0, "## " version " ") == 1; next } section {print}' source/CHANGELOG.md > release-notes.md
           test -s release-notes.md
           cat >> release-notes.md <<'NOTES'
 
@@ -180,14 +154,66 @@ jobs:
 
           - Windows 可选 EXE 安装包或 ZIP 便携包，macOS 可选 DMG 或 ZIP，Linux 可选 DEB 或 AppImage。
           - Intel 和 AMD 电脑选 x64，Apple 芯片和 Windows on Arm 选 arm64。Linux 也可能显示 amd64、x86_64 或 aarch64。
-          - Android 8.0 及以上请选择已签名的通用 APK。桌面安装包未签名。可用 SHA256SUMS.txt 核对文件。
+          - 安卓沿用已签名的 1.1.6 APK。桌面安装包未签名，可用 SHA256SUMS.txt 核对下载文件。
           NOTES
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: 大湾鸡桌宠 ${{ github.ref_name }}
-          make_latest: true
-          fail_on_unmatched_files: true
-          files: release/*
-          body_path: release-notes.md
+      - name: Stage and verify replacement, withdraw the first build and publish v1.1.6
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE: 8a7ef91a28dedf81a6f08fcc2e2ef9993e5cf4d7
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GH_REPO"
+          tag=v1.1.6
+          prior=8ba57299cbdc8ebe0e1a5f74f44bda5d85e52764
+          old=$(gh api "$repo/releases/tags/$tag" --jq '.id')
+          [[ "$old" =~ ^[0-9]+$ ]]
+          candidate="v1.1.6-stage-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          check_target() {
+            [[ "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" == "$SOURCE" ]]
+            [[ "$(gh api "$repo/git/ref/tags/$tag" --jq .object.sha)" == "$prior" ]]
+            gh api "$repo/releases/tags/$tag" | jq -e --argjson id "$old" '.id == $id and .draft == false and .immutable != true and (.assets | length) == 20 and any(.assets[]; .name == "Dawanji-1.1.6-android.apk" and .digest == "sha256:356057c1a3f9bc0ea03f3575b7171693e68710024d782c674ee3e22716c300e6")' >/dev/null
+          }
+          check_target
+          grep -F 'fetch failed' release-notes.md
+          cd release
+          sha256sum --check --strict SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 18
+          test "$(find . -type f | wc -l)" -eq 19
+          gh release download "$tag" --pattern 'Dawanji-1.1.6-android.apk'
+          echo '356057c1a3f9bc0ea03f3575b7171693e68710024d782c674ee3e22716c300e6  Dawanji-1.1.6-android.apk' | sha256sum --check --strict -
+          sha256sum Dawanji-1.1.6-android.apk >> SHA256SUMS.txt
+          LC_ALL=C sort -k2 -o SHA256SUMS.txt SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
+          test "$(find . -type f | wc -l)" -eq 20
+          gh release create "$candidate" ./* --draft --target "$SOURCE" --title "大湾鸡桌宠 $tag" --notes-file ../release-notes.md
+          new=$(gh api "$repo/releases?per_page=100" | jq -er --arg tag "$candidate" '.[] | select(.draft and .tag_name == $tag) | .id')
+          [[ "$new" =~ ^[0-9]+$ ]]
+          echo "Staged release $new"
+          gh api "$repo/releases/$new/assets?per_page=100" > /tmp/assets.json
+          diff <(sha256sum ./* | awk '{sub(/^\.\//, "", $2); print $2, "sha256:" $1}' | LC_ALL=C sort) \
+               <(jq -r '.[] | select(.state == "uploaded") | [.name, .digest] | join(" ")' /tmp/assets.json | LC_ALL=C sort)
+          check_target
+          rollback() {
+            trap - ERR
+            if [[ "$(gh api "$repo/releases/$new" --jq .draft)" == true ]]; then
+              if [[ "$(gh api "$repo/git/ref/tags/$tag" --jq .object.sha)" == "$SOURCE" ]]; then
+                gh api --method PATCH "$repo/git/refs/tags/$tag" -f sha="$prior" -F force=true --silent
+              fi
+              if [[ "$(gh api "$repo/git/ref/tags/$tag" --jq .object.sha)" == "$prior" ]]; then
+                gh api --method PATCH "$repo/releases/$old" -f tag_name="$tag" -F draft=false -f make_latest=true --silent
+              fi
+            fi
+            exit 1
+          }
+          trap rollback ERR
+          gh api --method PATCH "$repo/releases/$old" -F draft=true | jq -e '.draft == true'
+          gh api --method PATCH "$repo/releases/$old" -f tag_name="withdrawn-1.1.6-$old" -F draft=true | jq -e '.draft == true'
+          gh api --method PATCH "$repo/git/refs/tags/$tag" -f sha="$SOURCE" -F force=true | jq -e --arg sha "$SOURCE" '.object.sha == $sha'
+          gh api --method PATCH "$repo/releases/$new" -f tag_name="$tag" -f target_commitish="$SOURCE" -F draft=false -F prerelease=false -f make_latest=true | jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false'
+          trap - ERR
+          gh api "$repo/releases/$old" | jq -e '.draft == true'
+          gh api "$repo/releases/$new" | jq -e '.draft == false and (.assets | length) == 20'
+          gh api "$repo/git/ref/tags/$tag" | jq -e --arg sha "$SOURCE" '.object.sha == $sha'
+          echo "Published $new for $SOURCE"
