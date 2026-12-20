@@ -717,9 +717,10 @@ ipcMain.handle('dawanji:role-update', async (event, action) => {
   if (roleUpdating) throw Error('正在处理角色更新');
   roleUpdating = true;
   try {
+    const mirror = storeBuild ? 'direct' : provider.mirror || 'auto';
     if (action === 'check') {
       rolePending = null;
-      const data = await roles.latest();
+      const data = await roles.latest(mirror);
       if (data.revision <= roles.revision()) return '已是最新角色包 R' + data.revision;
       rolePending = data;
       return { label: '角色包 R' + data.revision + ' · ' + data.roles.map(r => r.name).join('、') +
@@ -727,7 +728,7 @@ ipcMain.handle('dawanji:role-update', async (event, action) => {
     }
     const data = action === 'restore' ? null : rolePending;
     if (action !== 'restore' && (action !== 'install' || !data)) throw Error('请先检查角色更新');
-    if (data) await roles.prepare(data);
+    if (data) await roles.prepare(data, mirror);
     if (group.busy || [...pets.values()].some(pet => pet.services.busy)) throw Error('请等对话结束后再应用角色包');
     if (toolWindows.size) throw Error('请先关闭单聊、角色设置等工具窗口，避免丢失未保存内容');
     roles.activate(data, discoverCharacters(charactersDirectory), refreshCharacters);

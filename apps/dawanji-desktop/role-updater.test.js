@@ -28,6 +28,74 @@ function feed(index, bytes = Buffer.from(JSON.stringify(index))) {
     : new Response(JSON.stringify(index));
 }
 
+const releaseRoot = 'https://github.com/KindLittleTurtle/dawanji-desktop-pet/releases/';
+const pageUrl = releaseRoot + 'expanded_assets/characters-v1';
+const downloadRoot = releaseRoot + 'download/characters-v1/';
+function pageRow(revision, digest) {
+  const href = new URL(downloadRoot).pathname + 'roles-' + revision + '.json';
+  return '<li class="asset"><a href="' + href + '">清单</a>' +
+    (digest ? '<span>sha256:' + digest + '</span>' : '') + '</li>';
+}
+function limited() {
+  return new Response(null, {status:403, headers:{
+    'x-ratelimit-remaining':'0', 'x-ratelimit-reset':String(Math.ceil(Date.now()/1000)+1800)
+  }});
+}
+
+test('role update: API throttling falls back to the official page and retries corrupt or unavailable mirrors',async t=>{
+  const index=fixture(), calls=[];
+  index.revision=12;
+  const bytes=Buffer.from(JSON.stringify(index)), file=downloadRoot+'roles-12.json';
+  const up=createUpdater(temp(t),async url=>{
+    calls.push(url);
+    if(url.startsWith('https://api.github.com/')) return limited();
+    if(url===pageUrl) return new Response(pageRow(12,sha(bytes))+pageRow(9,'0'.repeat(64)));
+    if(url.startsWith('https://ghfast.top/')) throw new TypeError('fetch failed');
+    if(url.startsWith('https://gh-proxy.org/')) return new Response(Buffer.alloc(bytes.length));
+    if(url.startsWith('https://ghproxy.net/')) throw new DOMException('timed out','TimeoutError');
+    return new Response(bytes);
+  });
+  assert.equal((await up.latest('auto')).revision,12);
+  assert.deepEqual(calls.slice(1),[pageUrl,'https://ghfast.top/'+file,'https://gh-proxy.org/'+file,'https://ghproxy.net/'+file,file]);
+});
+
+test('role update: direct and selected mirror settings do not change the official metadata source',async t=>{
+  const index=fixture(), calls=[], respond=feed(index);
+  const file=downloadRoot+'roles-'+index.revision+'.json';
+  const up=createUpdater(temp(t),async url=>{calls.push(url);return respond(url);});
+  for(const mode of ['direct','ghproxy','https://example.org/']) await up.latest(mode);
+  const apiUrl='https://api.github.com/repos/KindLittleTurtle/dawanji-desktop-pet/releases/tags/characters-v1';
+  assert.deepEqual(calls,[apiUrl,file,apiUrl,'https://gh-proxy.org/'+file,apiUrl,file]);
+});
+
+test('role update: never borrow a digest from another file or accept an unverified mirror',async t=>{
+  const index=fixture(), dir=temp(t), bytes=Buffer.from(JSON.stringify(index));
+  const up=createUpdater(dir,async url=>{
+    if(url.startsWith('https://api.github.com/')) throw new TypeError('fetch failed');
+    if(url===pageUrl) return new Response(pageRow(index.revision,sha(bytes))+pageRow(index.revision+1,null));
+    throw Error('unexpected file download');
+  });
+  await assert.rejects(up.latest('auto'),/校验值/);
+  const tampered=createUpdater(dir,async url=>{
+    if(url.startsWith('https://api.github.com/')) return limited();
+    if(url===pageUrl) return new Response(pageRow(index.revision,sha(bytes)));
+    return new Response(Buffer.alloc(bytes.length));
+  });
+  await assert.rejects(tampered.latest('ghfast'),/ghfast\.top 校验失败.*github\.com 校验失败/);
+  assert.equal(tampered.revision(),0);
+});
+
+test('role update: report quota, timeout and network failure separately when both sources fail',async t=>{
+  const dir=temp(t);
+  const up=createUpdater(dir,async url=>{
+    if(url===pageUrl) throw new DOMException('timed out','TimeoutError');
+    return limited();
+  });
+  await assert.rejects(up.latest('auto'),/限流.*本地时间.*官方发布页.*连接超时/);
+  const offline=createUpdater(dir,async()=>{throw new TypeError('fetch failed');});
+  await assert.rejects(offline.latest('auto'),/网络连接失败.*官方发布页.*网络连接失败/);
+});
+
 test('short gestures, everyday chat and group keep each voice distinct',()=>{
   for(const budget of [560,1500,3600]) {
     const a=roleContext(catalog.tiaotiao.profile,'选歌好纠结',budget,[],budget===560);
@@ -108,8 +176,15 @@ test('add a new character, replace existing art, reuse validated media, reject t
     media.set('desktop-'+sha(bytes)+'.json',bytes);
   }
   set(cloud,art);set(addition,art);
-  const up=createUpdater(dir,async url=>new Response(media.get(path.basename(url))));
-  await up.prepare(index);
+  const hosts=[];
+  const up=createUpdater(dir,async url=>{
+    const host=new URL(url).hostname;
+    hosts.push(host);
+    if(host==='gh-proxy.org') return new Response('invalid media');
+    return new Response(media.get(path.basename(url)));
+  });
+  await up.prepare(index,'ghproxy');
+  assert.deepEqual(hosts,['gh-proxy.org','github.com','gh-proxy.org','github.com']);
   up.activate(index,local,()=>{});
   const result=up.load(local);
   assert.equal(result.catalog.sample.name,'新伙伴');

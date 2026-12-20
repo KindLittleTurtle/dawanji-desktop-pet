@@ -2,12 +2,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { readCharacter, readProfile } = require('./catalog');
-const { roleContext } = require('./ai-runtime');
+const { roleContext, updater } = require('./ai-runtime');
 const { revision: builtin } = require('./role-version.json');
 const repo = 'KindLittleTurtle/dawanji-desktop-pet';
 const tag = 'characters-v1';
 const api = 'https://api.github.com/repos/' + repo + '/releases/tags/' + tag;
 const base = 'https://github.com/' + repo + '/releases/download/' + tag + '/';
+const assetsPage = 'https://github.com/' + repo + '/releases/expanded_assets/' + tag;
+const manifestLimit = 1048576;
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const hash = /^[0-9a-f]{64}$/;
 const identifier = /^[a-z][a-z0-9_-]{0,39}$/;
@@ -37,19 +39,42 @@ function validate(data) {
   return data;
 }
 
-async function download(url, limit, fetchImpl) {
-  const controller = AbortSignal.timeout(limit > 1048576 ? 120000 : 25000);
+async function download(url, limit, fetchImpl, timeout = 10000) {
+  const signal = AbortSignal.timeout(timeout);
+  try {
+    return await readBytes(url, limit, fetchImpl, signal);
+  } catch (error) {
+    if (signal.aborted || ['TimeoutError','AbortError'].includes(error.name) || error.cause?.code === 'UND_ERR_CONNECT_TIMEOUT')
+      throw Error('连接超时，请稍后重试');
+    if (error instanceof TypeError || error.message === 'fetch failed' || error.code?.startsWith('E'))
+      throw Error('网络连接失败，请检查网络后重试');
+    throw error;
+  }
+}
+
+async function readBytes(url, limit, fetchImpl, signal) {
   let response;
   for (let n = 0; n < 4; n++) {
-    response = await fetchImpl(url, { signal: controller, redirect: 'manual', headers: { 'User-Agent': 'Dawanji-Characters' } });
+    response = await fetchImpl(url, { signal, redirect: 'manual', headers: { 'User-Agent': 'Dawanji-Characters' } });
     if (response.status === 200) break;
-    check([301,302,303,307,308].includes(response.status), 'GitHub 暂时无法提供角色包，请稍后重试');
-    const next = new URL(response.headers.get('location'), url);
+    await response.body?.cancel();
+    if (url === api && (response.status === 429 || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0'))) {
+      const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000;
+      const when = reset > Date.now() && Number.isFinite(reset) ? '，可在本地时间 ' + new Date(reset).toLocaleTimeString('zh-CN') + ' 后重试' : '';
+      throw Error('GitHub API 已限流' + when);
+    }
+    check([301,302,303,307,308].includes(response.status), '请求失败（HTTP ' + response.status + '）');
+    const location = response.headers.get('location');
+    check(location && n < 3, '角色下载地址不受支持');
+    const next = new URL(location, url);
     check(['https://github.com','https://release-assets.githubusercontent.com','https://objects.githubusercontent.com'].includes(next.origin)
       && !next.username && !next.password, '角色下载地址不受支持');
     url = next.href;
   }
-  check(response.status === 200 && Number(response.headers.get('content-length')) <= limit);
+  if (Number(response.headers.get('content-length')) > limit) {
+    await response.body?.cancel();
+    throw Error('角色文件超出大小限制');
+  }
   const parts = [];
   let total = 0;
   for await (const part of response.body) {
@@ -59,17 +84,68 @@ async function download(url, limit, fetchImpl) {
   }
   return Buffer.concat(parts);
 }
-async function latest(fetchImpl = fetch) {
-  const release = JSON.parse(await download(api, 4 * 1048576, fetchImpl));
-  check(!release.draft && release.tag_name === tag);
-  const assets = release.assets.filter(a => /^roles-[1-9]\d{0,8}\.json$/.test(a.name));
+function newest(assets) {
   const revisionOf = a => Number(a.name.slice(6, -5));
-  const item = assets.sort((a,b) => revisionOf(b) - revisionOf(a))[0];
-  check(item && positive(item.size) && item.size <= 1048576, '没有可用的角色包');
-  const bytes = await download(base + item.name, item.size, fetchImpl);
-  check(bytes.length === item.size && 'sha256:' + sha(bytes) === item.digest, '角色清单校验失败');
+  const item = assets.filter(a => /^roles-[1-9]\d{0,8}\.json$/.test(a.name))
+    .sort((a,b) => revisionOf(b) - revisionOf(a))[0];
+  check(item, '没有可用的角色包');
+  check(/^sha256:[0-9a-f]{64}$/.test(item.digest), '官方角色清单缺少有效校验值');
+  return { name: item.name, revision: revisionOf(item), sha256: item.digest.slice(7), size: item.size };
+}
+
+// Trust only GitHub for the manifest hash. The HTML lists rounded sizes, so use
+// the byte cap and the digest, never a size inferred from the displayed KB.
+function pageManifest(html) {
+  const assets = [];
+  const prefix = new URL(base).pathname;
+  for (const [, row] of html.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+    const href = row.match(/<a\b[^>]*\bhref=["']([^"']+)["']/i)?.[1];
+    if (!href?.startsWith(prefix)) continue;
+    const digests = new Set(row.match(/\bsha256:[0-9a-f]{64}\b/g));
+    assets.push({ name: href.slice(prefix.length), digest: digests.size === 1 ? [...digests][0] : null });
+  }
+  return newest(assets);
+}
+
+async function manifestInfo(fetchImpl) {
+  try {
+    const release = JSON.parse(await download(api, 4 * manifestLimit, fetchImpl));
+    check(!release.draft && release.tag_name === tag && Array.isArray(release.assets), '官方角色发布记录无效');
+    const item = newest(release.assets);
+    check(positive(item.size) && item.size <= manifestLimit, '角色清单大小无效');
+    return item;
+  } catch (apiError) {
+    try {
+      return pageManifest((await download(assetsPage, 4 * manifestLimit, fetchImpl)).toString('utf8'));
+    } catch (pageError) {
+      const reason = apiError instanceof SyntaxError ? 'GitHub 返回的发布记录无效' : apiError.message;
+      throw Error('检查角色更新失败：' + reason + '。官方发布页也未能读取：' + pageError.message);
+    }
+  }
+}
+
+async function verifiedFile(name, expected, mirror, fetchImpl, label) {
+  const mode = mirror === 'auto' || Object.hasOwn(updater.DOWNLOAD_MIRRORS, mirror) ? mirror : 'direct';
+  const urls = updater.buildDownloadUrls(base + name, mode);
+  const failures = [];
+  for (const url of urls) {
+    try {
+      const timeout = expected.size > manifestLimit ? 120000 : url === base + name ? 25000 : 8000;
+      const bytes = await download(url, expected.size ?? manifestLimit, fetchImpl, timeout);
+      check((expected.size == null || bytes.length === expected.size) && sha(bytes) === expected.sha256, '校验失败');
+      return bytes;
+    } catch (error) {
+      failures.push(new URL(url).hostname + ' ' + error.message);
+    }
+  }
+  throw Error(label + '下载失败：' + failures.join('；'));
+}
+
+async function latest(fetchImpl, mirror) {
+  const item = await manifestInfo(fetchImpl);
+  const bytes = await verifiedFile(item.name, item, mirror, fetchImpl, '角色清单');
   const data = validate(JSON.parse(bytes));
-  check(data.revision === revisionOf(item));
+  check(data.revision === item.revision);
   return data;
 }
 
@@ -140,18 +216,17 @@ function createUpdater(root, fetchImpl = fetch) {
     fs.writeFileSync(temp, JSON.stringify(data), {flag:'wx'});
     try { fs.renameSync(temp, marker); } finally { fs.rmSync(temp, {force:true}); }
   }
-  async function prepare(data) {
+  async function prepare(data, mirror) {
     validate(data);
     check(data.revision > revision(), '当前角色包已是最新版');
     for (const role of data.roles.filter(needs)) {
-      const {sha256, size} = role.desktop;
+      const {sha256} = role.desktop;
       const dest = mediaPath(role);
       if (fs.existsSync(dest)) {
         try { readCharacter(dest, role.id, false); continue; }
         catch { fs.renameSync(dest, dest + '.broken-' + randomUUID()); }
       }
-      const bytes = await download(base + 'desktop-' + sha256 + '.json', size, fetchImpl);
-      check(bytes.length === size && sha(bytes) === sha256, '角色素材校验失败');
+      const bytes = await verifiedFile('desktop-' + sha256 + '.json', role.desktop, mirror, fetchImpl, '角色素材');
       fs.mkdirSync(path.dirname(dest), {recursive:true});
       const stage = fs.mkdtempSync(path.join(path.dirname(dest), '.stage-'));
       try { extract(stage, bytes, role); fs.renameSync(stage, dest); }
@@ -166,7 +241,7 @@ function createUpdater(root, fetchImpl = fetch) {
     save(data);
     try { refresh(); } catch (error) { save(before); throw error; }
   }
-  return { revision, load, prepare, activate, latest: () => latest(fetchImpl),
+  return { revision, load, prepare, activate, latest: mirror => latest(fetchImpl, mirror),
     bytes: data => data.roles.filter(role => needs(role) && !fs.existsSync(mediaPath(role))).reduce((n,r)=>n+r.desktop.size,0) };
 }
 module.exports = { createUpdater, validate, sha };
