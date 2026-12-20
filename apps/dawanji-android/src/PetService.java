@@ -66,6 +66,8 @@ public final class PetService extends Service {
     void sync() {
         if(!Settings.canDrawOverlays(this)) { stopSelf(); return; }
         paused=app.panel!=null;
+        List<Floating> visible=new ArrayList<>();
+        boolean overlap=false;
         for(Pets.Role role:app.roles) {
             Floating f=windows.get(role.id);
             if(app.selected(role.id)) {
@@ -74,11 +76,20 @@ public final class PetService extends Service {
                     windows.put(role.id,f);
                 }
                 f.layout();
+                if(!paused) {
+                    for(Floating other:visible) {
+                        if(Math.abs(f.pos.x-other.pos.x)<f.pos.width && Math.abs(f.pos.y-other.pos.y)<f.pos.height)
+                            overlap=true;
+                    }
+                    visible.add(f);
+                }
             } else if(f!=null) {
                 windows.remove(role.id);
                 f.close();
             }
         }
+        // Saved positions may collide with newly added roles. Keep preferences intact.
+        for(Floating f:visible) f.show(overlap && visible.size()>2);
     }
     void showReply(Pets.Role role,String message,String action) {
         Floating f=windows.get(role.id);
@@ -115,7 +126,7 @@ public final class PetService extends Service {
         final Runnable step=this::step;
         final Runnable controls=this::open;
         TextView speech;
-        int maxX,maxY,baseX,baseY,dx,dy,ms,version;
+        int maxX,maxY,baseX,baseY,dx,dy,ms,version,gridX,gridY;
         long started,previousTime;
         float downX,downY;
         boolean dragging,pressed,second,held,pending;
@@ -148,8 +159,13 @@ public final class PetService extends Service {
             boolean first=index%2==0;
             float x=count<=2?(first?.08f:.92f):(float)(index%columns)/(columns-1);
             float y=count<=2?(first?.65f:.78f):1f-(float)(index/columns)/(rows-1);
+            gridX=Math.round(x*maxX);
+            gridY=Math.round(y*maxY);
             clamp(Math.round(app.prefs.getFloat(role.id+"X",x)*maxX),
                 Math.round(app.prefs.getFloat(role.id+"Y",y)*maxY));
+        }
+        void show(boolean useGrid) {
+            if(useGrid) clamp(gridX,gridY);
             if(place(sprite,pos)) {
                 sprite.play("idle");
                 schedule();
