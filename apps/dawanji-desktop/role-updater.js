@@ -93,7 +93,11 @@ function extract(folder, bytes, role) {
 }
 function createUpdater(root, fetchImpl = fetch) {
   const marker = path.join(root, 'active.json');
-  const read = () => fs.existsSync(marker) ? validate(JSON.parse(fs.readFileSync(marker, 'utf8'))) : null;
+  function read() {
+    if (!fs.existsSync(marker)) return null;
+    const data = JSON.parse(fs.readFileSync(marker, 'utf8'));
+    return data.revision < builtin ? null : validate(data);
+  }
   const mediaPath = role => path.join(root, role.desktop.sha256, role.id);
   const installed = id => path.join(__dirname, 'characters', id, 'character.json');
   const needs = role => !fs.existsSync(installed(role.id)) ||

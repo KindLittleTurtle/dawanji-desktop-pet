@@ -35,6 +35,7 @@ test('short gestures, everyday chat and group keep each voice distinct',()=>{
     assert.match(a,/哦买嘎使.*经常.*吐槽/);
     assert.doesNotMatch(a,/偶尔故作震惊才|哦买噶使/);
     assert.match(b,/朵朵.*大小姐/);
+    for (const voice of [a,b]) assert.match(voice,/头顶是.*水花/);
     assert.doesNotMatch(b,/哦买嘎使/);
   }
   assert.match(roleContext(catalog.yunduo.profile,'我请你吃冰淇淋'),/脆筒/);

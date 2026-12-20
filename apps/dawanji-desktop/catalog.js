@@ -178,7 +178,7 @@ const previousJumpHash = '129d8947fa8292495459e7dc635f90382a82aa3c9993c4bd342419
 function upgradeJumpDefaults(target, data) {
   const { essentials, topics, proactiveBrief } = data;
   const current = createHash('sha256').update(JSON.stringify([essentials, topics, proactiveBrief])).digest('hex');
-  if (data.version !== 1 || ![previousJumpHash, 'e97830418a0236753753c3720b7a8bf50d375fef0a7450926d8c5e812f014ca1'].includes(current)) return;
+  if (data.version !== 1 || ![previousJumpHash, 'a99fee55ba0f66065d9d9ca9094f8eeaf50610c4feaca629c4a7fd64e7f10fa0', 'e97830418a0236753753c3720b7a8bf50d375fef0a7450926d8c5e812f014ca1'].includes(current)) return;
   readProfile(data);
   const temp = target + '.' + process.pid + '.tmp';
   writeJson(temp, { ...data, ...jumpProfile() });

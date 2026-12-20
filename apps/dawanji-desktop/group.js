@@ -128,6 +128,9 @@ async function modelReply(pet, context, config, purpose = 'group') {
   if (group && result.reasoning) reply.reasoning = result.reasoning;
   if (group && result.searches.length) reply.searches = result.searches;
   if (purpose === 'touch') {
+    if (['tiaotiao', 'yunduo'].includes(pet.id) && /羽毛|鸡毛|鸡冠|头毛|绒毛|翎毛/.test(reply.text)) {
+      return { text: '', action: null };
+    }
     // Ignore interaction reports from a model that echoes UI events. The caller has a per-role fallback.
     if (/双击|单击|鼠标|double[- ]?click|摸了(?:我|你的头|我的头)?(?:两|二|2)(?:次|下)/i.test(reply.text)) {
       return { text: '', action: null };

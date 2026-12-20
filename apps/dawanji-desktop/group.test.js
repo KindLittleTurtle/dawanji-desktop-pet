@@ -133,7 +133,7 @@ test('old default migrates to standalone repository, disabled and custom choices
 
 test('touch sends a natural gesture, never a mouse event or counter, and preserves recent context', async () => {
   const { touchContext, touchFallback } = require('./group');
-  const last = { ...touchContext(true), text:'小花要歪了', at: 200 };
+  const last = { ...touchContext(true), text:'小水花要歪了', at: 200 };
   assert.deepEqual(touchContext(false, last, 300).previous, { gesture:'你刚刚被用户轻轻摸了两次头', text:last.text });
   assert.equal(touchContext(true, last, 50000).previous, undefined);
   for (const double of [false,true]) {
@@ -160,7 +160,7 @@ test('touch sends a natural gesture, never a mouse event or counter, and preserv
 
 test('a touch never displays a mouse report or counted narration, without changing chat', async () => {
   const { touchContext } = require('./group');
-  for (const text of ['双击了两次，嘿嘿！', '你摸了我两下。', '你刚刚被用户轻轻摸了两次头']) {
+  for (const text of ['羽毛都要乱了。', '小鸡冠要歪啦。', '双击了两次，嘿嘿！', '你摸了我两下。', '你刚刚被用户轻轻摸了两次头']) {
     const config = {baseUrl:'http://localhost', fetchImpl: async () =>
       Response.json({output_text: JSON.stringify({text,action:'jump'})})};
     assert.deepEqual(await modelReply(catalog.yunduo, touchContext(true), config, 'touch'), { text:'', action:null });

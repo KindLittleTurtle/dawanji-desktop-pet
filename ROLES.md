@@ -2,7 +2,7 @@
 
 桌面端和安卓端从 1.1.6 开始支持同一份角色清单。应用自带跳跳公主和云朵，离线可以直接使用。角色内容在用户手动确认后生效，应用版本和角色修订号分开管理。
 
-## 首期角色
+## 跳跳与云朵
 
 | 场景 | 跳跳公主 | 云朵 |
 | --- | --- | --- |
@@ -11,6 +11,8 @@
 | 舞台 | 小碎步、闪身、转圈收势。很在意观众跟自己一起完成的瞬间 | 私下轻声说话，独舞或走台步时落脚很稳，喜欢定点后停一拍 |
 | 伙伴 | 跟大盘能互相拆台，跟舞担会抠节拍，跟四眼复盘双鸡舞 | 珍惜星际鸡伙伴，会和跳跳接梗，也会提出不同想法 |
 | 低落时 | 放慢节奏，愿意听，关心落到小事上 | 可以挨着坐一会儿，也尊重对方暂时不想说话 |
+
+两位角色的头顶都是水花。“大湾鸡”是爱称，摸头时可以说水花晃了、痒或者还想再靠一会儿。
 
 口气示例只给模型提供参考，不强行插入口头禅。节目关系与日常关系分开，群聊里各说自己的感受。只使用可公开的角色资料。
 
@@ -27,4 +29,4 @@
 2. 发布新的内容时递增 apps/dawanji-desktop/role-version.json 中的 revision。图像、动作、时长、头像、动作池或动作规则变化时，同时递增相应 characters/<id>/character.json 中的 mediaVersion。仅文字更新保留素材版本。每次发布提供完整清单。
 3. 新角色使用独有的小写 ID、mediaVersion 1、标准 character.json 与 persona.json。设定需含 essentials、topics、proactiveBrief，离线气泡在 companions.json 的 lines 下按轻摸、连摸、移动、漫游排列，每类至少两句。提供 idle、wave、pat、run、拖动等动作与 WebP 或 PNG 图片，确保 assets 文件名唯一。使用角色文件夹内的素材，或为额外的工作区资源配置 desktop 的 extraResources。现有客户端通过独立素材包获取新增角色。
 4. 先生成跳跳素材，按安卓 README 安装依赖。在 apps/dawanji-android 运行 node pack.mjs build/packed 和 node verify.mjs build/packed/assets，回到仓库根目录运行 node tools/build-roles.js。运行桌面端 npm test。可先手动调度 Character content 工作流仅构建。
-5. 将测试通过的变更推到 main，再推 roles-r 加修订号的标签，例如 roles-r2。工作流将两端素材按 SHA-256 命名，验证上传后才发布 roles-2.json。固定发布页 characters-v1 标为预发布，独立于正式应用版本。用户不用下载 JSON。已经发布的修订号不得复用，修正时发更高修订号。
+5. 将测试通过的变更推到 main，再推 roles-r 加修订号的标签，例如 roles-r3。工作流将两端素材按 SHA-256 命名，验证上传后才发布 roles-3.json。固定发布页 characters-v1 标为预发布，独立于正式应用版本。用户不用下载 JSON。已经发布的修订号不得复用，修正时发更高修订号。

@@ -95,6 +95,8 @@ final class Ai {
         String text=answer.getString("text").trim();
         if(text.isEmpty() || (!chat && text.matches("(?s).*(单击|双击|鼠标|拖动|拖拽|坐标|摸了.{0,6}两次).*"))) throw new IOException();
         String id=answer.optString("action");
+        if(kind.equals("touch") && (role.id.equals("tiaotiao") || role.id.equals("yunduo"))
+                && text.matches("(?s).*(羽毛|鸡毛|鸡冠|头毛|绒毛|翎毛).*")) throw new IOException();
         JSONArray allowed=rules.getJSONArray("actions");
         for(int i=0;i<allowed.length();i++) if(id.equals(allowed.getString(i))) return new Reply(text,id);
         return new Reply(text,null);

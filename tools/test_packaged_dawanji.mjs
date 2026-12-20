@@ -22,7 +22,7 @@ let holdSecondTurn = false;
 let pendingTurn = false;
 let turnCancelled = false;
 const bubbleText = '嘿嘿，再往左一点点～';
-const patReply = '对，就是这里！小花都要歪啦～';
+const patReply = '对，就是这里！小水花都要歪啦～';
 const dragReply = '站稳啦，换个地方也挺好！';
 
 const model = createServer(async (request, response) => {
@@ -190,6 +190,25 @@ try {
     assert.ok(agent.includes('Electron/' + process.env.DAWANJI_EXPECT_ELECTRON), agent);
     console.log('Packaged Electron runtime', process.env.DAWANJI_EXPECT_ELECTRON);
   }
+  if (process.env.DAWANJI_TEST_ROLE_FEED === '1') {
+    await until(() => panel("document.querySelectorAll('.pet-card').length === 2"), '角色包测试初始列表');
+    await panel.click('#openSettings');
+    await panel.click('[data-panel=systemPanel]');
+    await panel.click('#roleCheck');
+    await until(() => panel("!document.getElementById('roleCheck').disabled"), '角色清单');
+    const info = await panel("document.getElementById('roleStatus').textContent");
+    assert.match(info, /角色包 R\d+/);
+    await panel.click('#roleInstall');
+    await until(() => panel("document.getElementById('roleStatus').textContent.includes('已应用')"), '应用官方角色包');
+    const version = await panel("window.pets.init().then(s=>s.roleRevision)");
+    assert.ok(version >= 1);
+    await panel.click('#roleRestore');
+    await until(() => panel("document.getElementById('roleStatus').textContent.includes('已恢复')"), '恢复本地角色');
+    assert.equal(await panel("window.pets.init().then(s=>s.roleRevision)"),0);
+    await panel.click('#closeSettings');
+    await delay(1000);
+    console.log('已验证官方角色包检查、应用和恢复',info);
+  }
   const cloud = await view('pet', '云朵');
   const jump = await view('pet', '跳跳公主');
   // Exercise renderer pointer handling and the actual native window/IPC. Synthetic
@@ -217,7 +236,8 @@ try {
   await gesture(cloud, 'pointerup', -52);
   await until(async () => await cloud('screenX') < cloudStart - 20, '拖动移动真实窗体');
   const offlineDrag = await view('speech', '云朵');
-  await until(() => offlineDrag("/这里景色也不错|朵朵在这儿歇/.test(document.getElementById('speechText')?.textContent)"),
+  const cloudDragLines = JSON.parse(await readFile(new URL('../pets/yunduo/assets/companions.json',import.meta.url),'utf8')).lines.yunduo[2];
+  await until(() => offlineDrag(`${JSON.stringify(cloudDragLines)}.includes(document.getElementById('speechText')?.textContent)`),
     '模型未启用时显示云朵拖动反馈');
   assert.equal(requests.length, 0, '离线拖动不调用模型');
   // Observe the actual canvas after drawImage, independently of the reply and IPC payload.
@@ -260,7 +280,8 @@ try {
   assert.ok(JSON.parse(await readFile(join(profile, 'characters', 'tiaotiao', 'actions.json'), 'utf8')).actions.length === 24);
   const jumpNotes = JSON.parse(await readFile(join(profile, 'characters', 'tiaotiao', 'persona.json'), 'utf8'));
   assert.match(jumpNotes.essentials[0], /留意身边的人/);
-  assert.equal(jumpNotes.topics.length, 27);
+  assert.ok(jumpNotes.topics.length >= 28);
+  assert.match(jumpNotes.essentials.slice(0,2).join(''),/哦买嘎使.*经常/);
   assert.ok(await panel(`innerWidth <= 520 && innerHeight <= 580 &&
     !document.querySelector('#consolePage').hidden && document.querySelector('#chatPage').hidden &&
     document.querySelector('#roleCommands').getBoundingClientRect().bottom <= innerHeight &&
@@ -515,6 +536,8 @@ try {
   await panel.click('#openGroup');
   assert.equal(await panel("document.querySelectorAll('#groupMembers input:checked').length"), 2);
   await panel.type('#message', '一起说说 GF 组合吧');
+  // Keep unrelated ambient animations out of the frame-order assertion.
+  for (const id of ['tiaotiao','yunduo']) await panel(`window.pets.modify('${id}',{autonomous:false,randomWalk:false})`);
   await Promise.all([watchPaint(jump), watchPaint(cloud)]);
   await panel.click('#send');
   await until(() => panel("document.querySelectorAll('#messages .message').length === 3"), '群聊收到两条回复');
@@ -589,6 +612,8 @@ try {
   await panel.click('#openGroup');
   await panel.click('#clear');
   await until(() => panel("!document.querySelector('#messages .message')"), '清空后发起桌宠对聊');
+  // Keep unrelated ambient animations out of the frame-order assertion.
+  for (const id of ['tiaotiao','yunduo']) await panel(`window.pets.modify('${id}',{autonomous:false,randomWalk:false})`);
   await Promise.all([watchPaint(jump), watchPaint(cloud)]);
   await panel.click('#discuss');
   await until(() => panel("document.querySelectorAll('#messages .message.pet').length === 2"), '两位伙伴互相接话');
