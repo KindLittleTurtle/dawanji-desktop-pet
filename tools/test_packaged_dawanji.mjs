@@ -205,6 +205,9 @@ try {
     await panel.click('#roleRestore');
     await until(() => panel("document.getElementById('roleStatus').textContent.includes('已恢复')"), '恢复本地角色');
     assert.equal(await panel("window.pets.init().then(s=>s.roleRevision)"),0);
+    // Settings remember the active tab when reopened in the same session.
+    await panel.click('[data-panel=modelPanel]');
+    assert.ok(await panel("document.querySelector('#provider [name=baseUrl]').offsetHeight > 0"));
     await panel.click('#closeSettings');
     await delay(1000);
     console.log('已验证官方角色包检查、应用和恢复',info);
