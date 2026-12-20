@@ -67,7 +67,7 @@ function readCharacter(root, id, isBundled) {
     const stat = fs.statSync(file);
     if (!/\.(?:md|txt|json)$/i.test(file) || !stat.isFile() || stat.size > 256 * 1024) throw new Error('设定文件应是 256 KB 以内的文本');
     persona = fs.readFileSync(file, 'utf8').trim();
-    if (!isBundled && /\.json$/i.test(file)) {
+    if ((!isBundled || !['tiaotiao','yunduo'].includes(id)) && /\.json$/i.test(file)) {
       const data = json(file);
       if (id === 'tiaotiao' || (data?.topics && data?.essentials)) structured = readProfile(data);
     }
@@ -161,7 +161,8 @@ function readCharacter(root, id, isBundled) {
   return {
     id, name, width: Math.max(1, Math.round(cell.w * scale)), height: Math.max(1, Math.round(cell.h * scale)), cell,
     selfReference: String(config.selfReference || defaults.selfReference || name).slice(0, 32),
-    persona, brief, profile,
+    persona, brief, profile, mediaVersion: defaults.mediaVersion || config.mediaVersion || 1,
+    customProfile: !!structured && (!defaults.personaFile || JSON.stringify([structured.essentials, structured.topics, structured.proactiveBrief]) !== JSON.stringify([base.essentials, base.topics, base.proactiveBrief])),
     avatar: config.avatar ? imageUrl(config.avatar) : '',
     auto, actions,
     demo: { text: String(config.demo?.text || `${name}在这里。`).slice(0, 100), action: choices.includes(config.demo?.action) ? config.demo.action : choices[0] || null },
@@ -177,7 +178,7 @@ const previousJumpHash = '129d8947fa8292495459e7dc635f90382a82aa3c9993c4bd342419
 function upgradeJumpDefaults(target, data) {
   const { essentials, topics, proactiveBrief } = data;
   const current = createHash('sha256').update(JSON.stringify([essentials, topics, proactiveBrief])).digest('hex');
-  if (data.version !== 1 || current !== previousJumpHash) return;
+  if (data.version !== 1 || ![previousJumpHash, 'e97830418a0236753753c3720b7a8bf50d375fef0a7450926d8c5e812f014ca1'].includes(current)) return;
   readProfile(data);
   const temp = target + '.' + process.pid + '.tmp';
   writeJson(temp, { ...data, ...jumpProfile() });
@@ -295,4 +296,4 @@ function loadCatalog() {
   return catalog;
 }
 
-module.exports = { discoverCharacters, loadCatalog, seedCharacterLibrary };
+module.exports = { readCharacter, readProfile, discoverCharacters, loadCatalog, seedCharacterLibrary };

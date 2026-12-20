@@ -18,6 +18,7 @@ function actionReply(result, actions) {
 
 module.exports = {
   actionReply,
+  lines: require(path.join(source, '../assets/companions.json')).lines,
   ...require(path.join(source, 'ai-interaction.js')),
   ...require(path.join(source, 'model-settings.js')),
   ...require(path.join(source, 'chat-attachments.js')),

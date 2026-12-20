@@ -33,13 +33,9 @@ function parseWalkReply(text) {
       ? say.replace(/\s+/g, ' ').trim() : '' };
 }
 
-function walkLine(id, say, previous = '') {
+function walkLine(id, say, previous = '', feedback = require('../assets/companions.json').lines[id]) {
   if (say) return say;
-  const lines = id === 'tiaotiao'
-    ? ['小碎步，刚好踩上拍子啦！', '公主换个位置，继续陪你～', '一二三，跳跳站稳啦！']
-    : id === 'yunduo'
-      ? ['朵朵飘过来啦。', '换个角度，风景也不一样呢。', '这里刚好，朵朵就待在这儿啦。']
-      : ['换个位置陪你。', '走两步，伸个懒腰～'];
+  const lines = feedback?.[3] || ['换个位置陪你。', '走两步，伸个懒腰～'];
   const choices = lines.filter(line => line !== previous);
   return choices[Math.floor(Math.random() * choices.length)];
 }

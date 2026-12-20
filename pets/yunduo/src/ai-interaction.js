@@ -8,7 +8,7 @@ const { readStream, reasoningFrom, searchActions } = require('./ai-stream');
 const { roleContext: selectNotes, tokenEstimate } = require('./role-context');
 
 function roleContext(profile, topic, budget, preferences, proactive) {
-  const role = profile?.roleId === 'yunduo' ? { ...cloud, ...profile } : profile;
+  const role = profile?.roleId === 'yunduo' && !profile.network ? { ...cloud, ...profile } : profile;
   return selectNotes(role, topic, budget, preferences, proactive);
 }
 

@@ -25,6 +25,8 @@ if (!primary) app.quit();
 
 const catalog = Object.create(null);
 const charactersDirectory = path.join(dataDirectory, 'characters');
+const roles = require('./role-updater').createUpdater(path.join(dataDirectory, 'character-updates'));
+let rolePending, roleUpdating = false;
 const pets = new Map();
 const toolWindows = new Map();
 const sharedUI = app.isPackaged ? path.join(__dirname, 'shared-ui') : path.join(__dirname, '../../pets/yunduo/src/renderer');
@@ -125,7 +127,7 @@ const group = new PetGroup(catalog, {
 
 function snapshot() {
   const { messages, busy, discussion } = group.snapshot();
-  return { messages, busy, discussion, version: app.getVersion(), provider: publicProvider(), characterErrors, pets: Array.from(pets, ([id, pet]) => ({
+  return { messages, busy, discussion, version: app.getVersion(), roleRevision: roles.revision(), provider: publicProvider(), characterErrors, pets: Array.from(pets, ([id, pet]) => ({
     id, name: pet.services.view().characterName, avatar: pet.info.avatar, visible: pet.visible,
     autonomous: pet.autonomous, randomWalk: pet.randomWalk, scale: pet.scale,
     alwaysOnTop: pet.alwaysOnTop,
@@ -377,7 +379,7 @@ function openPet(pet) {
 function refreshCharacters() {
   if (group.busy || Array.from(pets.values()).some((pet) => pet.services.busy)) throw new Error('请等对话回复后再刷新角色');
   seedCharacterLibrary(charactersDirectory);
-  const discovered = discoverCharacters(charactersDirectory);
+  const discovered = roles.load(discoverCharacters(charactersDirectory));
   characterErrors = discovered.errors;
   const previousSettings = { ...saved.pets };
   for (const [id, pet] of pets) {
@@ -604,7 +606,7 @@ function animateWalk(pet) {
       scheduleSave();
       if (pet.visible && !pet.drag && (endX !== x || endY !== y) && (walk.manual || !chatPause.blocked(walk.generation))
           && !['chat', 'group', 'schedule'].includes(pet.bubble && pet.speech?.source)) {
-        pet.lastWalkLine = walkLine(pet.info.id, walk.say, pet.lastWalkLine);
+        pet.lastWalkLine = walkLine(pet.info.id, walk.say, pet.lastWalkLine, pet.info.lines);
         pet.lastAiAt = Date.now();
         showBubble(pet, pet.lastWalkLine, 'roam');
       }
@@ -709,6 +711,30 @@ ipcMain.handle('dawanji:character-folder', async (event) => {
   controlOnly(event);
   const error = await shell.openPath(charactersDirectory);
   if (error) throw new Error(error);
+});
+ipcMain.handle('dawanji:role-update', async (event, action) => {
+  controlOnly(event);
+  if (roleUpdating) throw Error('正在处理角色更新');
+  roleUpdating = true;
+  try {
+    if (action === 'check') {
+      rolePending = null;
+      const data = await roles.latest();
+      if (data.revision <= roles.revision()) return '已是最新角色包 R' + data.revision;
+      rolePending = data;
+      return { label: '角色包 R' + data.revision + ' · ' + data.roles.map(r => r.name).join('、') +
+        (roles.bytes(data) ? ' · 素材约 ' + Math.ceil(roles.bytes(data) / 1048576) + ' MB' : ' · 仅需更新设定和台词') };
+    }
+    const data = action === 'restore' ? null : rolePending;
+    if (action !== 'restore' && (action !== 'install' || !data)) throw Error('请先检查角色更新');
+    if (data) await roles.prepare(data);
+    if (group.busy || [...pets.values()].some(pet => pet.services.busy)) throw Error('请等对话结束后再应用角色包');
+    if (toolWindows.size) throw Error('请先关闭单聊、角色设置等工具窗口，避免丢失未保存内容');
+    roles.activate(data, discoverCharacters(charactersDirectory), refreshCharacters);
+    rolePending = null;
+    scheduleSave();
+    return data ? '已应用角色包 R' + data.revision : '已恢复本地角色';
+  } finally { roleUpdating = false; }
 });
 ipcMain.handle('dawanji:reload-characters', (event) => {
   controlOnly(event);
@@ -915,7 +941,7 @@ async function reactToDrag(pet) {
   if (pet.touchRequest !== request) return;
   pet.touchRequest = null;
   if (!available()) return;
-  const line = response?.text || dragFallback(pet.info.id, pet.lastDragLine);
+  const line = response?.text || dragFallback(pet.info.id, pet.lastDragLine, pet.info.lines);
   pet.lastDragLine = line;
   const action = response?.action || (!response?.text && pet.info.actions.wave ? 'wave' : null);
   if (action) playAction(pet.info.id, action, 'proactive');
@@ -966,7 +992,7 @@ ipcMain.on('dawanji:click', async (event, doubleClick) => {
   finally { clearTimeout(timer); }
   if (pet.touchRequest !== request) return;
   if (stopping || !pet.visible || pet.drag || pets.get(pet.info.id) !== pet) return cancelTouch(pet);
-  const line = response?.text || touchFallback(pet.info.id, doubleClick, pet.lastTouchLine);
+  const line = response?.text || touchFallback(pet.info.id, doubleClick, pet.lastTouchLine, pet.info.lines);
   pet.lastTouchLine = line;
   pet.lastTouch.text = line;
   showBubble(pet, line, 'proactive');

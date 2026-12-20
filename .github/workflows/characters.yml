@@ -1,0 +1,101 @@
+name: Character content
+run-name: Dawanji character content ${{ github.ref_name }}
+on:
+  push:
+    tags: ['roles-r[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: characters-v1
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify main and revision
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "roles-r$(jq -r .revision apps/dawanji-desktop/role-version.json)"
+          fi
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Compile and verify desktop and Android content
+        run: |
+          set -euo pipefail
+          python -m pip install -r pets/tiaotiao/requirements.txt
+          npm --prefix pets/tiaotiao run assets:build
+          python pets/tiaotiao/scripts/verify-assets.py
+          npm --prefix apps/dawanji-desktop test
+          cd apps/dawanji-android
+          npm ci --include=optional --no-audit --no-fund
+          node pack.mjs build/packed
+          node verify.mjs build/packed/assets
+          cd ../..
+          node tools/build-roles.js
+      - uses: actions/upload-artifact@v7
+        with:
+          name: characters
+          path: dist/characters-v1/
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/roles-r')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: characters
+          path: content
+      - name: Publish verified images before the index
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel=characters-v1
+          rev="${GITHUB_REF_NAME#roles-r}"
+          cd "content/$rev"
+          index="roles-$rev.json"
+          test -s "$index"
+          if ! gh release view "$channel" >/dev/null 2>&1; then
+            gh release create "$channel" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title '大湾鸡桌宠 · 角色内容' --notes '供 1.1.6 起的桌面和安卓客户端检查角色更新。无需手动下载安装这些数据文件。'
+          fi
+          endpoint="repos/$GH_REPO/releases/tags/$channel"
+          gh api "$endpoint" > /tmp/assets.json
+          for file in android-*.json desktop-*.json; do
+            sum=$(sha256sum "$file" | cut -d' ' -f1)
+            [[ "$file" == *"-$sum.json" ]]
+            if ! jq -e --arg name "$file" --arg digest "sha256:$sum" '.assets[]|select(.name==$name and .digest==$digest)' /tmp/assets.json >/dev/null; then
+              gh release upload "$channel" "$file"
+            fi
+          done
+          gh api "$endpoint" > /tmp/assets.json
+          for file in android-*.json desktop-*.json "$index"; do
+            sum=$(sha256sum "$file" | cut -d' ' -f1)
+            if [[ "$file" == "$index" ]]; then
+              if ! jq -e --arg name "$file" '.assets[]|select(.name==$name)' /tmp/assets.json >/dev/null; then
+                gh release upload "$channel" "$file"
+              fi
+              gh api "$endpoint" > /tmp/assets.json
+            fi
+            jq -e --arg name "$file" --arg digest "sha256:$sum" '.assets[]|select(.name==$name and .digest==$digest)' /tmp/assets.json >/dev/null
+          done

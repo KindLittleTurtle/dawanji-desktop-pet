@@ -346,6 +346,7 @@ function fillSettings(config) {
   fields.apiKey.placeholder = config.hasKey ? '已保存，留空保留' : '留空时使用离线演示';
   document.getElementById('mode').textContent = config.hasKey && config.enabled ? '所有角色共用此接口和模型能力。' : '当前为离线演示。启用并配置接口后，所有角色共用同一模型。';
   system.elements.updateRepo.value = config.updateRepo || '';
+  showRoleVersion();
   const store = config.storeBuild === true;
   document.getElementById('storeInfo').hidden = !store;
   system.hidden = store;
@@ -453,5 +454,27 @@ document.getElementById('reloadCharacters').addEventListener('click', async () =
   const result = await act(window.pets.reloadCharacters);
   if (result) status(`已加载 ${result.pets.length} 个角色。`);
 });
+const roleCheck = document.getElementById('roleCheck');
+const roleInstall = document.getElementById('roleInstall');
+const roleRestore = document.getElementById('roleRestore');
+const roleStatus = document.getElementById('roleStatus');
+function showRoleVersion() {
+  document.getElementById('roleVersion').textContent = '角色内容 · ' + (state.roleRevision ? 'R' + state.roleRevision : '本地版');
+  roleRestore.disabled = !state.roleRevision;
+}
+for (const [button, action] of [[roleCheck,'check'],[roleInstall,'install'],[roleRestore,'restore']]) {
+  button.addEventListener('click', async () => {
+    roleCheck.disabled = roleInstall.disabled = roleRestore.disabled = true;
+    roleStatus.textContent = action === 'check' ? '正在检查官方角色包…' : '正在切换角色内容…';
+    try {
+      const result = await window.pets.roleUpdate(action);
+      roleStatus.textContent = result.label || result;
+      roleInstall.disabled = !result.label;
+    } catch (error) {
+      roleStatus.textContent = error.message.split('Error: ').pop();
+      roleInstall.disabled = action !== 'install';
+    } finally { roleCheck.disabled = false; showRoleVersion(); }
+  });
+}
 window.pets.onState(paint);
 act(window.pets.init).then((initial) => { if (initial) paint(initial); });

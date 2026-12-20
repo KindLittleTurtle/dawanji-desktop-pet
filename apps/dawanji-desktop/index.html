@@ -124,6 +124,13 @@
       <button type="submit" form="provider" class="primary">保存模型设置</button>
     </div>
     <div id="systemPanel" class="settings-panel" hidden>
+      <strong id="roleVersion">角色内容</strong>
+      <div class="program-buttons">
+        <button id="roleCheck" type="button">检查角色更新</button>
+        <button id="roleInstall" type="button" disabled>应用角色包</button>
+        <button id="roleRestore" type="button" disabled>恢复本地角色</button>
+      </div>
+      <p id="roleStatus" role="status" class="muted">从官方 GitHub 更新设定、关系、气泡和动作，可添加新角色。保留本地文件，无需重装。</p>
       <div id="storeInfo" hidden>
         <p>此版本由 Microsoft Store 管理更新。打开商店的「库」即可检查更新。</p>
         <p>如需开机启动，请在 Windows 设置 → 应用 → 启动中开启「大湾鸡桌宠」。</p>

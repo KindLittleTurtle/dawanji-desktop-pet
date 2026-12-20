@@ -2,6 +2,10 @@
 
 [下载最新版](https://github.com/KindLittleTurtle/dawanji-desktop-pet/releases/latest) · [桌面版使用和构建说明](apps/dawanji-desktop/README.md) · [安卓版使用和构建说明](apps/dawanji-android/README.md) · [更新记录](CHANGELOG.md)
 
+## 更新角色
+
+从 1.1.6 起，桌面端打开「程序设置 → 更新与启动」，安卓端在控制台下方点「检查角色更新」。点「应用角色包」即可切换到新版。首期含跳跳和云朵。角色包不改程序版本，更新文字时不用重新下载动作。需要回退时，桌面端点「恢复本地角色」，安卓端点「恢复内置」。[查看内容和维护说明](ROLES.md)
+
 ## Android
 
 Android 8.0 及以上请在发布页下载文件名以 `-android.apk` 结尾的通用安装包。打开「大湾鸡桌宠」，选好角色后点「启动桌宠」，按提示允许悬浮窗，再回到主屏幕。轻点摸头、连点摸两下、拖动换位置、长按打开控制台。

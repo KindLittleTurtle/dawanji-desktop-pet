@@ -6,10 +6,10 @@ import {createRequire} from 'node:module';
 import assert from 'node:assert/strict';
 const require = createRequire(import.meta.url);
 const { loadCatalog } = require('../dawanji-desktop/catalog');
-const { touchContext, dragContext, touchLines, dragLines, replyRules } = require('../dawanji-desktop/group');
+const { touchContext, dragContext, replyRules } = require('../dawanji-desktop/group');
 const draw = require('../dawanji-desktop/pose');
 const { walkRules } = require('../dawanji-desktop/walk');
-const { roleContext } = require('../dawanji-desktop/ai-runtime');
+const { source } = require('../../tools/role-source');
 const { migrateUpdateRepo, updateRepo } = require('../dawanji-desktop/program-updater');
 const repo=updateRepo(migrateUpdateRepo());
 assert(repo,'Missing default update repository');
@@ -27,7 +27,9 @@ for (const f of ['NOTICE','LICENSE','LICENSE-ASSETS.md']) fs.copyFileSync('../..
 const width = 168, height = 182;
 const pets = [];
 const catalog = loadCatalog();
-for (const id of ['tiaotiao','yunduo']) {
+const content = source(catalog);
+for (const role of content.roles) {
+  const {id} = role;
   const pet = catalog[id];
   const dir = path.join(assets,id);
   fs.mkdirSync(dir,{recursive:true});
@@ -55,14 +57,14 @@ for (const id of ['tiaotiao','yunduo']) {
   }
   for(const a of ['idle','pat','wave','run',...pet.auto]) assert(clips[a]);
   const steps=walkRules.steps.filter(a=>clips[a]);
-  const profile=roleContext(pet.profile,'',1500,[],false);
+
   const rules = Object.fromEntries(['touch','drag','chat','group'].map(purpose=>{
     const {rules,actions}=replyRules(pet,{userName:'你'},purpose);
-    return [purpose,{prompt:rules+'\n'+profile,actions}];
+    return [purpose,{prompt:rules,actions}];
   }));
   pets.push({id,name:pet.name,clips,auto:pet.auto,steps,rules,
-    lines:[touchLines(id,false),touchLines(id,true),dragLines(id)],
+    lines:role.lines,profile:role,
     gestures:[touchContext(false),touchContext(true),dragContext()]});
   console.log(pet.name,Object.keys(clips).length,'actions');
 }
-fs.writeFileSync(path.join(assets,'pets.json'),JSON.stringify({width,height,pat:draw.PAT_MS,walkRules,pets}));
+fs.writeFileSync(path.join(assets,'pets.json'),JSON.stringify({width,height,pat:draw.PAT_MS,walkRules,pets,network:content.network,revision:content.revision}));

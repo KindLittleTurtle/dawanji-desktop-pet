@@ -17,7 +17,9 @@ public final class Pets extends Application {
     final ExecutorService decoder = Executors.newSingleThreadExecutor();
     final ExecutorService requests = Executors.newFixedThreadPool(2);
     final LruCache<String,Bitmap> cache = new LruCache<>(4);
-    final List<Role> roles = new ArrayList<>();
+    List<Role> roles = new ArrayList<>();
+    RolePacks packs;
+    JSONObject network;
     final Random rng = new Random();
     SharedPreferences prefs;
     PetService service;
@@ -37,13 +39,15 @@ public final class Pets extends Application {
             height=manifest.getInt("height");
             pat=manifest.getInt("pat");
             walk=manifest.getJSONObject("walkRules");
-            JSONArray pets=manifest.getJSONArray("pets");
-            for (int i=0;i<pets.length();i++) roles.add(new Role(pets.getJSONObject(i)));
+            packs=new RolePacks(this,manifest);
+            packs.start();
         } catch (Exception e) { throw new IllegalStateException("角色清单损坏",e); }
     }
     int dp(float d) { return Math.round(d * getResources().getDisplayMetrics().density); }
     int size() { return prefs.getInt("size",96); }
+    String selection(String id) { return id.equals("tiaotiao") || id.equals("yunduo") ? id : "role-"+id; }
     boolean enabled(String id) { return prefs.getBoolean(id,true); }
+    boolean selected(String id) { return prefs.getBoolean(selection(id),true); }
     void update() {
         if (service!=null) service.sync();
         if (panel!=null) panel.status();
@@ -58,15 +62,15 @@ public final class Pets extends Application {
         final Map<String,Clip> clips=new LinkedHashMap<>();
         final List<String> auto=new ArrayList<>();
         final List<String> steps=new ArrayList<>();
-        final String[] previous=new String[3];
-        Role(JSONObject pet) throws JSONException {
+        final String[] previous=new String[4];
+        Role(JSONObject pet,File dir) throws JSONException {
             data=pet;
             id=pet.getString("id");
             name=pet.getString("name");
             JSONObject list=pet.getJSONObject("clips");
             for (Iterator<String> it=list.keys();it.hasNext();) {
                 String key=it.next();
-                clips.put(key,new Clip(id+"/"+key+".webp",list.getJSONObject(key)));
+                clips.put(key,new Clip(dir==null?id+"/"+key+".webp":new File(dir,key+".webp").getAbsolutePath(),list.getJSONObject(key)));
             }
             JSONArray all=pet.getJSONArray("auto");
             for(int i=0;i<all.length();i++) {
@@ -151,7 +155,7 @@ public final class Pets extends Application {
             };
             if(cache.get(c.file)!=null) begin.run();
             else decoder.execute(()->{
-                try(InputStream f=getAssets().open(c.file)) {
+                try(InputStream f=c.file.startsWith("/")?new FileInputStream(c.file):getAssets().open(c.file)) {
                     Bitmap b=BitmapFactory.decodeStream(f);
                     if(b!=null) { cache.put(c.file,b); ui.post(begin); }
                 } catch(IOException bad) { android.util.Log.e("Dawanji","无法读取动作",bad); }

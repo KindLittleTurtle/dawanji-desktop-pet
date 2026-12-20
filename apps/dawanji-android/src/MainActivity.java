@@ -57,9 +57,17 @@ public final class MainActivity extends Activity {
         b.setOnClickListener(v->callback.run());
         b.setFocusable(true);
         b.setMinHeight(dp(46));
+        b.setMinimumWidth(dp(86));
         return b;
     }
     void toast(String t) { Toast.makeText(this,t,Toast.LENGTH_SHORT).show(); }
+    void roleRow(LinearLayout parent,LinearLayout row,int top) {
+        if(app.roles.size()<3) {add(parent,row,-2,top,false);return;}
+        HorizontalScrollView scroll=new HorizontalScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(row);
+        add(parent,scroll,-2,top,false);
+    }
     void card(LinearLayout v) {
         v.setBackground(round(WHITE,22));
         v.setPadding(dp(17),dp(14),dp(17),dp(14));
@@ -107,13 +115,13 @@ public final class MainActivity extends Activity {
             scene.addView(s);
         }
         choices=box(true);
-        add(page,choices,-2,12,false);
+        roleRow(page,choices,12);
         for(int i=0;i<app.roles.size();i++) {
             Pets.Role role=app.roles.get(i);
             if(i>0) choices.addView(new Space(this),dp(10),1);
             TextView item=button("",WHITE,INK,()->{
-                if(app.enabled(role.id) && selected().size()==1) { toast("请至少留一位伙伴"); return; }
-                app.prefs.edit().putBoolean(role.id,!app.enabled(role.id)).apply();
+                if(app.selected(role.id) && selected().size()==1) { toast("请至少留一位伙伴"); return; }
+                app.prefs.edit().putBoolean(app.selection(role.id),!app.selected(role.id)).apply();
                 status();
             });
             add(choices,item,-2,0,true);
@@ -126,13 +134,14 @@ public final class MainActivity extends Activity {
         hint.setLineSpacing(dp(2),1);
         add(page,hint,-2,11,false);
         LinearLayout chats=box(true);
-        add(page,chats,-2,14,false);
+        roleRow(page,chats,14);
         for(Pets.Role role:app.roles) {
             String name=role.name.equals("跳跳公主")?"跳跳":role.name;
             add(chats,button(name+"单聊",WHITE,TEAL,()->chat(Collections.singletonList(role))),-2,0,true);
-            chats.addView(new Space(this),dp(7),1);
+            if(app.roles.size()<=2 || role!=app.roles.get(app.roles.size()-1)) chats.addView(new Space(this),dp(7),1);
         }
-        add(chats,button("一起聊",MINT,TEAL,()->chat(app.roles)),-2,0,true);
+        boolean separateGroup=app.roles.size()>2;
+        add(separateGroup?page:chats,button("一起聊",MINT,TEAL,()->chat(app.roles)),-2,separateGroup?8:0,!separateGroup);
         LinearLayout panel=box(false);
         card(panel);
         LinearLayout line=box(true);
@@ -184,6 +193,17 @@ public final class MainActivity extends Activity {
         automatic.setOnCheckedChangeListener((v,on)->app.prefs.edit().putBoolean("checkUpdates",on).apply());
         add(updates,automatic,48,2,false);
         add(updates,label("通过 GitHub 检查安卓版本，自动检查每天最多一次。",12,SUB,false),-2,0,false);
+        TextView packStatus=label(app.packs.revision>0?"角色包 R"+app.packs.revision:"角色内容 · 内置版",14,SUB,false);
+        add(updates,packStatus,-2,14,false);
+        LinearLayout tools=box(true);
+        add(tools,button("检查角色更新",MINT,TEAL,()->app.packs.check(this,packStatus)),-2,0,true);
+        tools.addView(new Space(this),dp(8),1);
+        add(tools,button("恢复内置",WHITE,TEAL,()->{
+            new AlertDialog.Builder(this).setTitle("恢复内置角色？").setMessage("暂时移除额外角色并恢复内置设定，保留你的设置。")
+                .setNegativeButton("取消",null).setPositiveButton("恢复",(d,i)->app.packs.change(this,packStatus,null)).show();
+        }),-2,0,true);
+        add(updates,tools,-2,8,false);
+        add(updates,label("手动从官方 GitHub 更新设定、关系网、气泡、动作和新角色，无需重装。",12,SUB,false),-2,6,false);
         LinearLayout more=box(true);
         add(more,button("重置位置",Color.TRANSPARENT,SUB,()->{
             SharedPreferences.Editor e=app.prefs.edit();
@@ -204,7 +224,7 @@ public final class MainActivity extends Activity {
     }
     List<Pets.Role> selected() {
         List<Pets.Role> result=new ArrayList<>();
-        for(Pets.Role r:app.roles) if(app.enabled(r.id)) result.add(r);
+        for(Pets.Role r:app.roles) if(app.selected(r.id)) result.add(r);
         return result;
     }
     void status() {
@@ -216,7 +236,7 @@ public final class MainActivity extends Activity {
             ?"AI · DeepSeek Flash":Ai.enabled(app)?"AI 接口  ·  已开启":"AI 接口  ·  离线模式");
         for(int i=0;i<previews.size();i++) {
             Pets.Role r=app.roles.get(i);
-            boolean checked=app.enabled(r.id);
+            boolean checked=app.selected(r.id);
             previews.get(i).setVisibility(checked?View.VISIBLE:View.GONE);
             TextView b=(TextView)choices.getChildAt(i*2);
             b.setText((checked?"✓  ":"＋  ")+r.name);
@@ -279,7 +299,7 @@ public final class MainActivity extends Activity {
         LinearLayout pane=box(false);
         pane.setPadding(dp(16),dp(14),dp(16),dp(10));
         LinearLayout tabs=box(true);
-        add(pane,tabs,-2,0,false);
+        roleRow(pane,tabs,0);
         FrameLayout stage=new FrameLayout(this);
         add(pane,stage,155,4,false);
         ScrollView scroll=new ScrollView(this);
@@ -388,7 +408,7 @@ public final class MainActivity extends Activity {
         for(Pets.Role r:roles) {
             Pets.Sprite sprite=app.new Sprite(r);
             speakers.put(r,sprite);
-            header.addView(sprite,dp(46),dp(50));
+            if(roles.size()<=4) header.addView(sprite,dp(46),dp(50));
         }
         TextView heading=label(title,18,INK,true);
         heading.setPadding(dp(8),0,0,0);

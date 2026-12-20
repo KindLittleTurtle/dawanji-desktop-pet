@@ -34,18 +34,13 @@ function touchContext(doubleClick, last, now = Date.now()) {
     previous: recent ? { gesture: last.gesture, text: last.text } : undefined };
 }
 
-function touchLines(id, doubleClick) {
-  return id === 'tiaotiao'
-    ? doubleClick ? ['哎呀，我本来都忍住没笑了！', '我还想说别停呢，嘿嘿。', '好啦好啦……再一会儿也行。']
-      : ['咦，你怎么知道这里最舒服呀？', '嗯，跳跳就这样待一会儿。', '有一点点痒哈哈哈。']
-    : id === 'yunduo'
-      ? doubleClick ? ['朵朵也想蹭蹭你的手心。', '嗯……眼睛都要眯起来了。', '好暖呀，再陪我一会儿。']
-        : ['嗯……朵朵往你手心靠靠。', '再轻轻挠一下嘛。', '头顶暖呼呼的～']
-      : doubleClick ? ['眼睛都眯起来啦。', '别停嘛，正舒服呢～'] : ['唔，好舒服～', '再摸摸嘛。'];
+const { lines } = require('./ai-runtime');
+function touchLines(id, doubleClick, feedback = lines[id]) {
+  return feedback?.[doubleClick ? 1 : 0] || (doubleClick ? ['眼睛都眯起来啦。', '别停嘛，正舒服呢～'] : ['唔，好舒服～', '再摸摸嘛。']);
 }
 
-function touchFallback(id, doubleClick, previous) {
-  const choices = touchLines(id, doubleClick).filter(text => text !== previous);
+function touchFallback(id, doubleClick, previous, feedback) {
+  const choices = touchLines(id, doubleClick, feedback).filter(text => text !== previous);
   return choices[Math.floor(Math.random() * choices.length)];
 }
 
@@ -53,16 +48,12 @@ function dragContext() {
   return { event: 'drag-end', gesture: '用户刚把你挪到桌面上的新位置，你已经落稳了' };
 }
 
-function dragLines(id) {
-  return id === 'tiaotiao'
-    ? ['欸，这边还挺适合跳舞！', '站稳啦！这边看起来也不错。']
-    : id === 'yunduo'
-      ? ['这里景色也不错。', '朵朵在这儿歇一小会儿。']
-      : ['这里也挺舒服的。', '好啦，我在这儿待会儿。'];
+function dragLines(id, feedback = lines[id]) {
+  return feedback?.[2] || ['这里也挺舒服的。', '好啦，我在这儿待会儿。'];
 }
 
-function dragFallback(id, previous) {
-  const choices = dragLines(id).filter(text => text !== previous);
+function dragFallback(id, previous, feedback) {
+  const choices = dragLines(id, feedback).filter(text => text !== previous);
   return choices[Math.floor(Math.random() * choices.length)];
 }
 

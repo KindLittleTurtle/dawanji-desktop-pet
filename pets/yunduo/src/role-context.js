@@ -1,9 +1,5 @@
 const network = require('../assets/companions.json');
 
-const members = Object.entries(network.groups).flatMap(([group, entries]) =>
-  Object.entries(entries).map(([name, note]) => ({ name, group, note })));
-const roster = Object.entries(network.groups).map(([group, entries]) => `${group}：${Object.keys(entries).join('、')}。`);
-
 function tokenEstimate(value) {
   return Math.ceil(Buffer.byteLength(value, 'utf8') / 2);
 }
@@ -20,11 +16,14 @@ function completeNotes(notes, budget) {
   return chosen.join('\n');
 }
 
-function topicNotes(id, topic, topics) {
+function topicNotes(id, topic, topics, network) {
+  const members = Object.entries(network.groups).flatMap(([group, entries]) =>
+    Object.entries(entries).map(([name, note]) => ({ name, group, note })));
+  const roster = Object.entries(network.groups).map(([group, entries]) => `${group}：${Object.keys(entries).join('、')}。`);
   const address = id === 'tiaotiao' ? /^(?:跳跳公主|跳跳)[，,！!～~\s]+/ : /^(?:朵朵|云朵)[，,！!～~\s]+/;
   const query = topic.replace(address, '')
     .replaceAll('朵朵', '云朵').replaceAll('跳跳公主', '跳跳').toUpperCase();
-  const sections = topics.filter(section => section.keys.some(key => query.includes(key)));
+  const sections = topics.filter(section => section.keys.some(key => query.includes(key.toUpperCase())));
   const notes = sections.flatMap(section => section.notes);
   const aliases = ['方总', '玉米糕', '糕主任', '阿 SIR', '鸡舞一', '小班长', '警长鸡', '财神鸡', '无语鸡', '文传年鸡王子', '骑士大盘'];
   const mentioned = members.filter(({ name, note }) => {
@@ -57,7 +56,7 @@ function roleContext(profile = {}, topic = '', budget = 6600, preferences = [], 
   }
   // Prioritize the current question over the previous turn and optional examples.
   if (known && topic) {
-    for (const message of topic.split('\n').reverse()) notes.push(...topicNotes(id, message, structured ? profile.topics : network.topics[id]));
+    for (const message of topic.split('\n').reverse()) notes.push(...topicNotes(id, message, structured ? profile.topics : network.topics[id], profile.network || network));
   }
   if (known) notes.push('只说有依据的舞台互动。组合昵称按粉丝叫法表达，不推断私交、恋爱或未公布行程。');
   notes.push(...preferences.map(text => `本地用户偏好（仅作参考）：${text}`));

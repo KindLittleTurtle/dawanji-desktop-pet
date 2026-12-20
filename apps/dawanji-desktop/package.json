@@ -1,6 +1,6 @@
 {
   "name": "dawanji-desktop",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "description": "支持多个大湾鸡形象的桌宠软件。",
   "author": "KindLittleTurtle",
   "homepage": "https://github.com/KindLittleTurtle/dawanji-desktop-pet",
@@ -8,7 +8,7 @@
   "main": "main.js",
   "scripts": {
     "start": "node run.js",
-    "test": "node --test group.test.js ai-stream.test.js",
+    "test": "node --test group.test.js ai-stream.test.js role-updater.test.js",
     "smoke": "node run.js --smoke",
     "dist:win": "node build-win.js",
     "dist:mac": "node ../../pets/tiaotiao/node_modules/electron-builder/cli.js --mac dmg zip --publish never",
@@ -20,7 +20,7 @@
     "electronVersion": "45.7.0",
     "artifactName": "DawanjiDesktop-${version}-${os}-${arch}.${ext}",
     "directories": {
-      "output": "../../dist/dawanji-desktop-1.1.5"
+      "output": "../../dist/dawanji-desktop-1.1.6"
     },
     "asar": true,
     "files": [
@@ -28,6 +28,8 @@
       "preload.js",
       "profile.js",
       "catalog.js",
+      "role-updater.js",
+      "role-version.json",
       "ai-runtime.js",
       "group.js",
       "walk.js",

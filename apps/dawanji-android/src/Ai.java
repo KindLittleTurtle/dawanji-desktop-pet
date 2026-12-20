@@ -87,7 +87,7 @@ final class Ai {
         String secret=readKey(app,base);
         JSONObject rules=role.data.getJSONObject("rules").getJSONObject(kind);
         JSONArray messages=new JSONArray()
-            .put(new JSONObject().put("role","system").put("content",rules.getString("prompt")))
+            .put(new JSONObject().put("role","system").put("content",rules.getString("prompt")+RolePrompt.build(role.data.getJSONObject("profile"),app.network,context)))
             .put(new JSONObject().put("role","user").put("content",context.toString()));
         boolean chat=kind.equals("chat") || kind.equals("group");
         JSONObject answer=request(base,model,secret,messages,chat,false);

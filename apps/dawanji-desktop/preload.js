@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('pets', {
   openRelease: () => ipcRenderer.invoke('dawanji:open-release'),
   onUpdateProgress: (callback) => listen('dawanji:update-progress', callback),
   openCharacterFolder: () => ipcRenderer.invoke('dawanji:character-folder'),
+  roleUpdate: action => ipcRenderer.invoke('dawanji:role-update', action),
   reloadCharacters: () => ipcRenderer.invoke('dawanji:reload-characters'),
   onAction: (callback) => listen('dawanji:action', callback),
   painted: (token) => ipcRenderer.send('dawanji:painted', token),

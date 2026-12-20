@@ -58,12 +58,17 @@ public final class PetService extends Service {
         super.onConfigurationChanged(config);
         timer.postDelayed(this::sync,250);
     }
+    void reloadRoles() {
+        for(Floating f:windows.values()) f.close();
+        windows.clear();
+        sync();
+    }
     void sync() {
         if(!Settings.canDrawOverlays(this)) { stopSelf(); return; }
         paused=app.panel!=null;
         for(Pets.Role role:app.roles) {
             Floating f=windows.get(role.id);
-            if(app.enabled(role.id)) {
+            if(app.selected(role.id)) {
                 if(f==null) {
                     f=new Floating(role);
                     windows.put(role.id,f);
@@ -132,9 +137,10 @@ public final class PetService extends Service {
             pos.height=pos.width*app.height/app.width;
             maxX=Math.max(0,area.x-pos.width);
             maxY=Math.max(0,area.y-pos.height-app.dp(34));
-            boolean first=app.roles.indexOf(role)==0;
+            int index=app.roles.indexOf(role);
+            boolean first=index%2==0;
             clamp(Math.round(app.prefs.getFloat(role.id+"X",first?.08f:.92f)*maxX),
-                Math.round(app.prefs.getFloat(role.id+"Y",first?.65f:.78f)*maxY));
+                Math.round(app.prefs.getFloat(role.id+"Y",Math.max(.08f,(first?.65f:.78f)-(index/2)*.2f))*maxY));
             if(place(sprite,pos)) {
                 sprite.play("idle");
                 schedule();
@@ -333,7 +339,7 @@ public final class PetService extends Service {
             clamp(baseX+Math.round(dx*fraction),baseY+Math.round(dy*fraction));
             if(!place(sprite,pos)) return;
             if(t<1f) timer.postDelayed(step,33);
-            else { remember(); if(app.rng.nextInt(3)==0) bubble(role.id.equals("tiaotiao")?"这一步，刚好踩上拍子！":"歇一会儿，等下一段前奏～"); }
+            else { remember(); if(app.rng.nextInt(3)==0) bubble(role.reply(3)); }
         }
     }
 }

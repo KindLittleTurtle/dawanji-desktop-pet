@@ -13,7 +13,7 @@ const repo=updater.updateRepo(updater.migrateUpdateRepo());
 assert(repo && fs.readFileSync(root+'/../res/values/updates.xml','utf8').includes('>'+repo+'</string>'));
 const {width,height,pat,pets}=JSON.parse(fs.readFileSync(root+'/pets.json','utf8'));
 assert.equal(pat,draw.PAT_MS);
-assert.deepEqual(pets.map(p=>p.id),['tiaotiao','yunduo']);
+assert.deepEqual(pets.map(p=>p.id),Object.keys(catalog));
 for (const pet of pets) {
   const source=catalog[pet.id];
   assert.match(pet.rules.chat.prompt,/一对一单聊/);
@@ -21,7 +21,10 @@ for (const pet of pets) {
   assert.match(pet.rules.group.prompt,/加入群聊/);
   assert.deepEqual(pet.rules.chat.actions,Object.keys(source.actions));
   assert.deepEqual(pet.gestures,JSON.parse(JSON.stringify([touchContext(false),touchContext(true),dragContext()])));
-  assert.deepEqual(pet.lines,[touchLines(pet.id,false),touchLines(pet.id,true),dragLines(pet.id)]);
+  assert.deepEqual(pet.lines.slice(0,3),[touchLines(pet.id,false),touchLines(pet.id,true),dragLines(pet.id)]);
+  assert.equal(pet.lines.length,4);
+  assert(pet.profile.essentials.length && pet.profile.topics.length);
+  if (pet.id==='tiaotiao') assert.match(pet.profile.essentials.slice(0,2).join(''),/哦买嘎使/);
   assert.deepEqual(Object.keys(pet.clips),Object.keys(source.actions));
   assert(pet.steps.length);
   let count=0;

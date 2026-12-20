@@ -1,0 +1,123 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { fileURLToPath } = require('node:url');
+const { loadCatalog, discoverCharacters, seedCharacterLibrary } = require('./catalog');
+const { source } = require('../../tools/role-source');
+const { roleContext, walkLine } = require('./ai-runtime');
+const { touchFallback, dragFallback } = require('./group');
+const { createUpdater, validate, sha } = require('./role-updater');
+const catalog = loadCatalog();
+const local = {catalog,errors:[]};
+function temp(t) {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dawanji-test-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  return dir;
+}
+function fixture() {
+  const data=structuredClone(source(catalog));
+  for(const r of data.roles) r.android=r.desktop={sha256:'0'.repeat(64),size:1};
+  return data;
+}
+function feed(index, bytes = Buffer.from(JSON.stringify(index))) {
+  const name='roles-'+index.revision+'.json';
+  return async url => url.startsWith('https://api.github.com/')
+    ? Response.json({tag_name:'characters-v1',assets:[{name,size:bytes.length,digest:'sha256:'+sha(bytes)}]})
+    : new Response(JSON.stringify(index));
+}
+
+test('short gestures, everyday chat and group keep each voice distinct',()=>{
+  for(const budget of [560,1500,3600]) {
+    const a=roleContext(catalog.tiaotiao.profile,'选歌好纠结',budget,[],budget===560);
+    const b=roleContext(catalog.yunduo.profile,'选歌好纠结',budget,[],budget===560);
+    assert.match(a,/哦买嘎使.*经常.*吐槽/);
+    assert.doesNotMatch(a,/偶尔故作震惊才|哦买噶使/);
+    assert.match(b,/朵朵.*大小姐/);
+    assert.doesNotMatch(b,/哦买嘎使/);
+  }
+  assert.match(roleContext(catalog.yunduo.profile,'我请你吃冰淇淋'),/脆筒/);
+  assert.match(roleContext(catalog.tiaotiao.profile,'你和大盘呢'),/轮到它/);
+});
+test('R1+ changes text, gestures and relationships without fetching images; restart, rollback and failed activation',async t=>{
+  const dir=temp(t), index=fixture();
+  const role=index.roles.find(r=>r.id==='tiaotiao');
+  role.essentials[0]='新的跳跳日常语气';
+  role.lines=role.lines.map((_,i)=>['新回应'+i,'备用'+i]);
+  index.network.groups['年鸡组']['大盘']='新关系标记';
+  const updater=createUpdater(dir,feed(index));
+  const valid=await updater.latest();
+  assert.equal(updater.bytes(valid),0);
+  await updater.prepare(valid);
+  updater.activate(valid,local,()=>{});
+  const pet=createUpdater(dir).load(local).catalog.tiaotiao;
+  assert.match(roleContext(pet.profile,'大盘'),/新关系标记/);
+  assert.match(roleContext(pet.profile,'问好',560),/新的跳跳/);
+  assert.equal(touchFallback(pet.id,true,'备用1',pet.lines),'新回应1');
+  assert.equal(dragFallback(pet.id,'备用2',pet.lines),'新回应2');
+  assert.equal(walkLine(pet.id,'','备用3',pet.lines),'新回应3');
+  await assert.rejects(updater.prepare(valid),/最新版/);
+  assert.throws(()=>updater.activate({...valid,revision:valid.revision+1},local,()=>{throw Error('busy');}),/busy/);
+  assert.equal(updater.revision(),valid.revision);
+  updater.activate(null,local,()=>{});
+  assert.equal(updater.load(local).catalog.tiaotiao,catalog.tiaotiao);
+});
+test('restore respects local changes, retired roles and appended notes',async t=>{
+  const dir=temp(t), lib=path.join(dir,'characters');
+  seedCharacterLibrary(lib);
+  const file=path.join(lib,'tiaotiao','persona.json');
+  const profile=JSON.parse(fs.readFileSync(file));
+  profile.extra=['留着这句自定义内容。']; profile.essentials[0]='自己写的角色。';
+  const bytes=JSON.stringify(profile);
+  fs.writeFileSync(file,bytes);
+  fs.renameSync(path.join(lib,'yunduo'),path.join(lib,'.hidden'));
+  const current=discoverCharacters(lib);
+  const updater=createUpdater(dir);
+  updater.activate(fixture(),current,()=>{});
+  const result=updater.load(current);
+  assert.equal(result.catalog.yunduo,undefined);
+  assert.match(roleContext(result.catalog.tiaotiao.profile),/自己写的角色.*留着这句/s);
+  assert.equal(fs.readFileSync(file,'utf8'),bytes);
+});
+test('reject broken digests, non-GitHub redirects, unsafe IDs, incompatible or incomplete data',async t=>{
+  const index=fixture(),dir=temp(t);
+  await assert.rejects(createUpdater(dir,feed(index,Buffer.alloc(Buffer.byteLength(JSON.stringify(index))))).latest(),/校验/);
+  await assert.rejects(createUpdater(dir,async()=>Response.redirect('https://example.org')).latest(),/地址/);
+  for(const id of ['../x','constructor','__proto__','/foo','yunduo']) {
+    const invalid=fixture();invalid.roles[0].id=id;
+    assert.throws(()=>validate(invalid));
+  }
+  assert.throws(()=>validate({...index,schema:2}));
+  index.roles[0].lines[0]=[];
+  assert.throws(()=>validate(index));
+});
+test('add a new character, replace existing art, reuse validated media, reject tampering',async t=>{
+  const index=fixture(),dir=temp(t);
+  const cloud=index.roles.find(x=>x.id==='yunduo');
+  const addition={...cloud,id:'sample',name:'新伙伴',selfReference:'新伙伴'};
+  index.roles.push(addition);
+  cloud.mediaVersion++;
+  const image=fs.readFileSync(fileURLToPath(catalog.yunduo.avatar),'base64');
+  const art={'test.png':image}, actions={cell:{w:1,h:1},actions:['idle','run','pat','wave'].map(id=>({id,frames:1,duration:500,asset:'assets/test.png'}))};
+  const media=new Map();
+  function set(role,files) {
+    const bytes=Buffer.from(JSON.stringify({art:files,config:{name:role.name,version:1},actions}));
+    role.desktop={sha256:sha(bytes),size:bytes.length};
+    media.set('desktop-'+sha(bytes)+'.json',bytes);
+  }
+  set(cloud,art);set(addition,art);
+  const up=createUpdater(dir,async url=>new Response(media.get(path.basename(url))));
+  await up.prepare(index);
+  up.activate(index,local,()=>{});
+  const result=up.load(local);
+  assert.equal(result.catalog.sample.name,'新伙伴');
+  assert.equal(result.catalog.yunduo.actions.idle.frames,1);
+  assert.equal(up.bytes(index),0);
+  index.revision++;
+  set(addition,{'../escape.png':image});
+  await assert.rejects(up.prepare(index));
+  media.clear();
+  await assert.rejects(up.prepare(index));
+  assert.equal(up.load(local).catalog.sample.name,'新伙伴');
+});
