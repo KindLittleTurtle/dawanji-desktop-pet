@@ -4,7 +4,7 @@ const DEFAULT_MODEL = 'deepseek-flash';
 const MAX_SPEECH_CHARS = 90;
 const cloud = require('../assets/character.json');
 const { modelSettings, redactError } = require('./model-settings');
-const { readStream, reasoningFrom, searchActions } = require('./ai-stream');
+const { readStream, reasoningFrom, searchActions, splitThinking } = require('./ai-stream');
 const { roleContext: selectNotes, tokenEstimate } = require('./role-context');
 
 function roleContext(profile, topic, budget, preferences, proactive) {
@@ -33,10 +33,18 @@ function normalizeBaseUrl(value, style = 'responses') {
 }
 
 function outputTextFromPayload(payload) {
-  if (typeof payload?.output_text === 'string') return payload.output_text;
+  return splitThinking(rawOutput(payload)).text;
+}
+
+function rawOutput(payload) {
+  // Some Responses gateways concatenate intermediate commentary into output_text.
+  const messages = Array.isArray(payload?.output) ? payload.output.filter(item => item?.type === 'message') : [];
+  const final = messages.findLast(item => item.phase === 'final_answer');
+  if (!final && !messages.some(item => item.phase === 'commentary') && typeof payload?.output_text === 'string') return payload.output_text;
   if (Array.isArray(payload?.output)) {
     const parts = [];
-    for (const item of payload.output) {
+    for (const item of final ? [final] : payload.output) {
+      if (item?.phase === 'commentary') continue;
       if ((item?.type && item.type !== 'message') || !Array.isArray(item?.content)) continue;
       for (const content of item.content) {
         if (content?.type === 'output_text' && typeof content.text === 'string') {
@@ -249,6 +257,10 @@ async function requestResponse({
 }) {
   const conversation = purpose === 'chat' || purpose === 'group';
   const reasoning = conversation && limits.supportsReasoning && limits.reasoningEffort !== 'none';
+  const deepSeek = conversation && new URL(String(baseUrl || '').trim() || DEFAULT_BASE_URL).hostname === 'api.deepseek.com';
+  const effort = deepSeek
+    ? ({ minimal: 'low', medium: 'high', xhigh: 'high' }[limits.reasoningEffort] || limits.reasoningEffort)
+    : limits.reasoningEffort;
   const idleMs = timeoutMs ?? (conversation ? (reasoning || limits.webSearch ? 180000 : 90000) : 30000);
   const controller = new AbortController();
   const signal = cancelSignal ? AbortSignal.any([controller.signal, cancelSignal]) : controller.signal;
@@ -273,12 +285,14 @@ async function requestResponse({
         { type: 'text', text: input }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))
       ] : input }],
       max_tokens: maxOutputTokens,
+      ...(deepSeek && limits.supportsReasoning ? { thinking: { type: reasoning ? 'enabled' : 'disabled' } } : {}),
+      ...(deepSeek && reasoning ? { reasoning_effort: effort } : {}),
     } : {
       model, instructions, max_output_tokens: maxOutputTokens,
       input: images.length ? [{ role: 'user', content: [
         { type: 'input_text', text: input }, ...images.map(image_url => ({ type: 'input_image', image_url }))
       ] }] : input,
-      ...(reasoning ? { reasoning: { effort: limits.reasoningEffort, ...(summary ? { summary: 'auto' } : {}) } } : {}),
+      ...(reasoning || (deepSeek && limits.supportsReasoning) ? { reasoning: { effort, ...(summary ? { summary: 'auto' } : {}) } } : {}),
       ...(withSearch ? { tools: [{ type: 'web_search' }], tool_choice: 'auto' } : {}),
     };
     if (stream) body.stream = true;
@@ -311,11 +325,17 @@ async function requestResponse({
       }
     }
     signal.throwIfAborted();
-    return { response, endpoint, style, payload, reasoning: reasoningFrom(payload), searches: searchActions(payload) };
+    const answer = conversation && response.ok ? splitThinking(rawOutput(payload)) : null;
+    const thought = reasoningFrom(payload) || answer?.reasoning || '';
+    if (answer && thought && !answer.text.trim()) {
+      onPreview?.({ text: '', reasoning: thought });
+      throw new Error('模型只返回了推理内容，回复不完整。请尝试调高最大输出或降低推理等级。');
+    }
+    return { response, endpoint, style, payload, reasoning: thought, searches: searchActions(payload) };
   };
   const attempt = async (style, search) => {
     let stream = conversation;
-    let summary = style === 'responses' && reasoning;
+    let summary = style === 'responses' && reasoning && !deepSeek;
     // Only drop an option after a parameter rejection. Never replay a
     // successful HTTP response, even when its stream is interrupted.
     while (true) {

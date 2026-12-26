@@ -114,4 +114,27 @@
 
   window.renderMarkdown = render;
   window.renderReasoning = (element, source) => render(element, source, true);
+
+  // Measure before a preview changes height or two speakers swap completion order.
+  window.updateChatList = (list, update) => {
+    const top = list.scrollTop;
+    const follow = list.scrollHeight - list.clientHeight - top <= 8;
+    const edge = list.getBoundingClientRect().top;
+    const anchor = !follow && [...list.children].find(row => row.getBoundingClientRect().bottom > edge);
+    const offset = anchor && anchor.getBoundingClientRect().top - edge;
+    update();
+    if (follow) list.scrollTop = list.scrollHeight;
+    else if (anchor && anchor.parentNode === list) {
+      list.scrollTop += anchor.getBoundingClientRect().top - list.getBoundingClientRect().top - offset;
+    } else list.scrollTop = top;
+  };
+
+  // Keep existing nodes (including open details) when history is published again.
+  window.syncChatRows = (list, rows) => {
+    const keep = new Set(rows);
+    for (const child of [...list.children]) if (!keep.has(child)) child.remove();
+    rows.forEach((row, index) => {
+      if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
+    });
+  };
 })();

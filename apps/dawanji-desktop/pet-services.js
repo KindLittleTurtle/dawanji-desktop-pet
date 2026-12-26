@@ -132,18 +132,22 @@ class PetServices {
     const working = [...this.memory, user].slice(-32);
     const toolResults = [];
     const summaries = [];
+    const progress = [];
     try {
       let result = { text: this.pet.demo.text, action: this.pet.demo.action };
       if (config.enabled && config.apiKey && config.model) {
         for (let round = 0; round < 3; round++) {
           result = await createChatInteraction({ ...config, profile: this.pet.profile,
-            onPreview: part => this.chatPreview({ ...part, reasoning: [...summaries, part.reasoning].filter(Boolean).join('\n\n') }),
+            onPreview: part => this.chatPreview({ ...part, progress: progress.join('\n\n'),
+              reasoning: [...summaries, part.reasoning].filter(Boolean).join('\n\n') }),
             context: this.context(config), allowedActions: this.actions(), history: working });
           if (result.reasoning) summaries.push(result.reasoning);
           for (const args of result.searches) {
             toolResults.push({ message: '联网搜索', tool: { name: 'web_search', arguments: args } });
           }
           if (!result.tool) break;
+          const note = actionReply(result, this.actions()).text;
+          if (round < 2 && note && note !== '正在处理。' && note !== progress.at(-1)) progress.push(note);
           let output;
           try { output = await this.officeTool(result.tool, text); }
           catch (error) { output = { ok: false, message: error.message }; }
@@ -159,6 +163,8 @@ class PetServices {
       const remembered = attachments.length ? [] : preferences.merge(this.preferences, result.memory || []);
       if (remembered.length) this.writePreferences();
       const assistant = { role: 'assistant', text: result.text, toolResults, remembered, reasoning: summaries.join('\n\n') };
+      if (progress.at(-1) === result.text) progress.pop();
+      if (progress.length) assistant.progress = progress.join('\n\n');
       this.messages = [...this.messages, user, assistant].slice(-24);
       this.memory = [...working, { role: 'assistant', text: result.text }].slice(-32);
       this.chatChanged(this.history());

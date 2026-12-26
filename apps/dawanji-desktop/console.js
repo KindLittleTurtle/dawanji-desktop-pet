@@ -135,6 +135,7 @@ function paintChat() {
   if (state.messages.length || previews.size) paintMessages();
   else {
     messageSignature = undefined;
+    committed = [];
     paintEmptyChat(participants);
   }
 }
@@ -192,18 +193,21 @@ messages.addEventListener('click', event => {
   act(() => window.petApp.openChatLink(link.href));
 });
 
-function messageRow(item) {
-  const row = element('div', '', `message ${item.role}`);
-  const body = element('div', '', 'message-body');
-  if (item.role !== 'user') {
-    row.append(avatarOf(item.name, cards.get(item.petId)?.avatar));
-    body.append(element('strong', item.name));
+function messageRow(item, row = element('div')) {
+  row.className = 'message ' + item.role;
+  let body = row.querySelector('.message-body');
+  if (!body) {
+    body = element('div', '', 'message-body');
+    if (item.role !== 'user') {
+      row.append(avatarOf(item.name, cards.get(item.petId)?.avatar));
+      body.append(element('strong', item.name));
+    }
+    body.append(element('div', '', 'text'));
+    row.append(body);
   }
-  const text = element('div', '', 'text');
+  const text = body.querySelector('.text');
   if (item.role === 'pet') window.renderMarkdown(text, item.text);
   else text.textContent = item.text;
-  body.append(text);
-  row.append(body);
   if (item.reasoning) showReasoning(row, item.reasoning);
   for (const args of item.searches || []) {
     const details = element('details');
@@ -223,41 +227,50 @@ function showReasoning(row, text) {
   window.renderReasoning(details.lastChild, text);
 }
 
+
 window.pets.onGroupPreview(part => {
   if (!state?.responding?.includes(part.petId)) return;
-  const atEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
-  let previewRow = previews.get(part.petId);
-  if (!previewRow) {
-    if (state.messages.length) paintMessages();
-    messages.querySelector('.empty-chat')?.remove();
-    previewRow = messageRow({ ...part, role: 'pet' });
-    previewRow.classList.add('streaming');
-    previews.set(part.petId, previewRow);
-    messages.append(previewRow);
-  }
-  window.renderMarkdown(previewRow.querySelector('.text'), part.text || '正在思考…');
-  if (part.reasoning) showReasoning(previewRow, part.reasoning);
-  if (atEnd) messages.scrollTop = messages.scrollHeight;
+  window.updateChatList(messages, () => {
+    const row = messageRow({ ...part, role: 'pet', text: part.text || '正在思考…' }, previews.get(part.petId));
+    row.querySelector('.text').classList.toggle('waiting', !part.text);
+    if (!previews.has(part.petId)) {
+      messages.querySelector('.empty-chat')?.remove();
+      previews.set(part.petId, row);
+      messages.append(row);
+    }
+    row.classList.add('streaming');
+  });
 });
 
+let committed = [];
 function paintMessages() {
   const signature = JSON.stringify(state.messages);
-  if (messageSignature === signature) return;
+  const finished = [...previews.keys()].filter(id => !state.responding?.includes(id));
+  if (messageSignature === signature && !finished.length) return;
   messageSignature = signature;
-  const atEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
-  messages.replaceChildren();
-  for (const item of state.messages) messages.append(messageRow(item));
-  messages.append(...previews.values());
-  if (atEnd) messages.scrollTop = messages.scrollHeight;
+  window.updateChatList(messages, () => {
+    const previous = committed.slice();
+    committed = state.messages.map(item => {
+      const key = JSON.stringify(item);
+      const found = previous.findIndex(entry => entry.key === key);
+      if (found !== -1) return previous.splice(found, 1)[0];
+      const preview = finished.includes(item.petId) ? previews.get(item.petId) : undefined;
+      if (preview) previews.delete(item.petId);
+      if (preview && item.role === 'error') {
+        preview.className = 'message error';
+        preview.querySelector('.waiting')?.remove();
+        preview.querySelector('.message-body').append(element('div', '回复中断，以上内容未完成。' + item.text));
+        return { key, row: preview };
+      }
+      preview?.querySelector('.text').classList.remove('waiting');
+      return { key, row: messageRow(item, preview) };
+    });
+    for (const id of finished) previews.delete(id);
+    window.syncChatRows(messages, [...committed.map(entry => entry.row), ...previews.values()]);
+  });
 }
 
 function paint(next) {
-  for (const [id, row] of previews) {
-    if (!next.responding?.includes(id)) {
-      row.remove();
-      previews.delete(id);
-    }
-  }
   state = next;
   const listed = new Set(state.pets.map(({ id }) => id));
   for (const [id, entry] of cards) {
@@ -287,7 +300,7 @@ function paint(next) {
   if (!listed.has(selected)) selected = state.pets[0]?.id;
   document.getElementById('noRoles').hidden = listed.size > 0;
   paintSelection();
-  if (!chatPage.hidden) paintChat();
+  if (!chatPage.hidden || previews.size) paintChat();
   clear.disabled = state.busy || !state.messages.length;
   document.getElementById('reloadCharacters').disabled = state.busy;
   const errors = document.getElementById('characterErrors');
@@ -303,11 +316,15 @@ function modelValues() {
 function refreshCapabilities() {
   const fields = provider.elements;
   const chat = fields.apiStyle.value === 'chat' || (fields.apiStyle.value === 'auto' && /\/chat\/completions\/?$/i.test(fields.baseUrl.value));
-  fields.reasoningEffort.disabled = chat || !fields.supportsReasoning.checked;
-  fields.supportsReasoning.disabled = fields.webSearch.disabled = document.getElementById('probeSearch').disabled = chat;
-  document.getElementById('protocolNote').textContent = chat
-    ? 'Chat Completions 的推理与搜索能力由服务商提供。切换到 Responses 可使用这些选项。'
-    : '推理和联网搜索用于 Responses 单聊与群聊。';
+  let deepSeek = false;
+  try { deepSeek = new URL(fields.baseUrl.value).hostname === 'api.deepseek.com'; } catch { /* 地址还没填完 */ }
+  fields.supportsReasoning.disabled = chat && !deepSeek;
+  fields.reasoningEffort.disabled = fields.supportsReasoning.disabled || !fields.supportsReasoning.checked;
+  fields.webSearch.disabled = document.getElementById('probeSearch').disabled = chat;
+  document.getElementById('protocolNote').textContent = deepSeek
+    ? 'DeepSeek 官方接口支持设置推理等级。未勾选支持推理时使用服务商默认值。返回的思考内容默认折叠。'
+    : chat ? '推理与搜索由服务商控制。接口返回的推理内容默认折叠。'
+      : '推理和联网搜索用于 Responses 单聊与群聊。';
   const count = input => {
     const match = input.value.trim().replace(/[,\s]/g, '').match(/^(\d+(?:\.\d+)?)([km])?$/i);
     if (!match) return 0;

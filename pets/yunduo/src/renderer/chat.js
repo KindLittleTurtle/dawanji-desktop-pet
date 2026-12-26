@@ -26,25 +26,42 @@ function detailBlock(title, value, render) {
   return details;
 }
 
-function addMessage(role, text, attachments = [], reasoning = '') {
-  const row = document.createElement('div');
-  row.className = `msg ${role}`;
-  const bubble = document.createElement('div');
-  bubble.className = 'bubble';
-  if (role === 'assistant') window.renderMarkdown(bubble, text);
-  else bubble.textContent = text;
-  if (reasoning) bubble.prepend(detailBlock('推理内容', reasoning, window.renderReasoning));
-  for (const item of attachments) {
-    const label = document.createElement('div');
-    label.textContent = `${item.kind === 'image' ? '图片' : '文件'} · ${item.name}`;
-    bubble.append(label);
+let historyRows = [];
+function assistantRow(row, part, streaming) {
+  row.className = streaming ? 'msg assistant streaming' : 'msg assistant';
+  let bubble = row.querySelector('.bubble');
+  if (!bubble) {
+    bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.append(document.createElement('div'));
+    row.replaceChildren(bubble);
   }
-  row.appendChild(bubble);
-  messagesEl.appendChild(row);
-  messagesEl.scrollTop = messagesEl.scrollHeight;
+  const content = [part.progress, part.text].filter(Boolean).join('\n\n');
+  bubble.lastChild.classList.toggle('waiting', !content);
+  window.renderMarkdown(bubble.lastChild, content || characterName + '正在想…');
+  if (part.reasoning) {
+    if (!bubble.querySelector('details')) bubble.prepend(detailBlock('推理内容', part.reasoning, window.renderReasoning));
+    else window.renderReasoning(bubble.firstChild.lastChild, part.reasoning);
+  }
+  return row;
 }
 
-function addToolResult(result) {
+function messageRow(item, row = document.createElement('div')) {
+  if (item.role === 'assistant') return assistantRow(row, item, false);
+  row.className = 'msg ' + item.role;
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  bubble.textContent = item.text;
+  for (const file of item.attachments || []) {
+    const label = document.createElement('div');
+    label.textContent = (file.kind === 'image' ? '图片' : '文件') + ' · ' + file.name;
+    bubble.append(label);
+  }
+  row.append(bubble);
+  return row;
+}
+
+function toolCard(result) {
   if (!result) return;
   const card = document.createElement('div');
   card.className = 'tool';
@@ -60,44 +77,37 @@ function addToolResult(result) {
     openBtn.addEventListener('click', () => window.petApp.openChatOutput(result.path));
     card.appendChild(openBtn);
   }
-  messagesEl.appendChild(card);
-  messagesEl.scrollTop = messagesEl.scrollHeight;
+  return card;
 }
 
-function paintHistory(history) {
-  messagesEl.innerHTML = '';
-  for (const item of history || []) {
-    addMessage(item.role, item.text, item.attachments, item.reasoning);
-    for (const result of item.toolResults || []) addToolResult(result);
-    if (item.remembered?.length) {
-      const note = document.createElement('div');
-      note.className = 'typing';
-      note.textContent = `已记住：${item.remembered.join('、')}`;
-      messagesEl.append(note);
-    }
-  }
-  if (!(history || []).length) {
-    addMessage('assistant', `${characterName}在这里。想聊天、整理想法，或者让我帮你做一份简单办公文档，都可以。`);
-  }
+
+function paintHistory(history = [], pending) {
+  window.updateChatList(messagesEl, () => {
+    const previous = historyRows.slice();
+    historyRows = history.map((item, index) => {
+      const key = JSON.stringify(item);
+      const final = pending && index === history.length - 1 && item.role === 'assistant';
+      const found = previous.findIndex(entry => entry.key === key);
+      if (!final && found !== -1) return previous.splice(found, 1)[0];
+      const row = final ? messageRow(item, pending) : messageRow(item);
+      const nodes = [row, ...(item.toolResults || []).filter(Boolean).map(toolCard)];
+      if (item.remembered?.length) {
+        const note = document.createElement('div');
+        note.className = 'typing';
+        note.textContent = '已记住：' + item.remembered.join('、');
+        nodes.push(note);
+      }
+      return {key, nodes};
+    });
+    const rows = historyRows.flatMap(entry => entry.nodes);
+    if (!rows.length) rows.push(messageRow({role:'assistant', text:characterName + '在这里。想聊天、整理想法，或者让我帮你做一份简单办公文档，都可以。'}));
+    window.syncChatRows(messagesEl, rows);
+  });
 }
 
 window.petApp.onChatPreview(part => {
   if (!sending || !previewRow) return;
-  const atEnd = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 64;
-  if (!previewRow.querySelector('.bubble')) {
-    previewRow.className = 'msg assistant streaming';
-    const bubble = document.createElement('div');
-    bubble.className = 'bubble';
-    bubble.append(document.createElement('div'));
-    previewRow.replaceChildren(bubble);
-  }
-  const bubble = previewRow.firstChild;
-  window.renderMarkdown(bubble.lastChild, part.text || `${characterName}正在想…`);
-  if (part.reasoning) {
-    if (!bubble.querySelector('details')) bubble.prepend(detailBlock('推理内容', part.reasoning, window.renderReasoning));
-    else window.renderReasoning(bubble.firstChild.lastChild, part.reasoning);
-  }
-  if (atEnd) messagesEl.scrollTop = messagesEl.scrollHeight;
+  window.updateChatList(messagesEl, () => assistantRow(previewRow, part, true));
 });
 
 async function sendMessage() {
@@ -109,7 +119,11 @@ async function sendMessage() {
   renderAttachments();
   inputEl.value = '';
   sendBtn.disabled = true;
-  addMessage('user', text, attachments);
+  if (!historyRows.length) messagesEl.replaceChildren();
+  const user = {role: 'user', text, attachments: attachments.map(({kind, name}) => ({kind, name}))};
+  const row = messageRow(user);
+  historyRows.push({key: JSON.stringify(user), nodes: [row]});
+  messagesEl.append(row);
   const typing = document.createElement('div');
   previewRow = typing;
   typing.className = 'typing';
@@ -118,18 +132,29 @@ async function sendMessage() {
   messagesEl.scrollTop = messagesEl.scrollHeight;
   try {
     const result = await window.petApp.sendChatMessage({ text, attachments });
-    paintHistory(result.history);
+    paintHistory(result.history, typing);
   } catch (error) {
-    typing.remove();
+    window.updateChatList(messagesEl, () => {
+      const bubble = typing.querySelector('.bubble');
+      if (!bubble) {
+        assistantRow(typing, {text: '这次没有接上：' + error.message}, false);
+        return;
+      }
+      typing.classList.remove('streaming');
+      bubble.querySelector('.waiting')?.remove();
+      const notice = document.createElement('div');
+      notice.className = 'typing';
+      notice.textContent = '回复中断，以上内容未完成。' + error.message;
+      bubble.append(notice);
+    });
     if (!inputEl.value) inputEl.value = text;
     pendingAttachments = [...attachments, ...pendingAttachments].slice(0, 3);
     renderAttachments();
-    addMessage('assistant', `这次没有接上：${error.message}`);
   } finally {
     previewRow = null;
     sendBtn.disabled = false;
     sending = false;
-    inputEl.focus();
+    inputEl.focus({preventScroll: true});
   }
 }
 
@@ -226,7 +251,7 @@ messagesEl.addEventListener('click', (event) => {
   window.petApp.openChatLink(link.href).catch((error) => { attachStatus.textContent = error.message; });
 });
 
-window.petApp.getChatHistory().then(paintHistory);
+window.petApp.getChatHistory().then(history => { if (!sending && !historyRows.length) paintHistory(history); });
 window.petApp.onChatHistoryUpdated(history => { if (!sending) paintHistory(history); });
 
 sendBtn.addEventListener('click', sendMessage);

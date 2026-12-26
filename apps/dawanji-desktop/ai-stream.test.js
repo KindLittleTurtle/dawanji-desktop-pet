@@ -16,6 +16,103 @@ const frame = value => 'data: ' + JSON.stringify(value) + '\r\n\r\n';
 const delta = text => frame({ type: 'response.output_text.delta', delta: text });
 const completed = frame({ type: 'response.completed', response: { status: 'completed' } });
 
+const deepSeek = { ...config, baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash',
+  limits: modelSettings({ apiStyle: 'responses', supportsReasoning: true, reasoningEffort: 'high' }) };
+const thoughtItem = { type: 'reasoning', id: 'rs1', summary: [], content: [{ type: 'reasoning_text', text: '模拟思考' }] };
+
+test('DeepSeek Responses keeps visible reasoning separate and deduplicates delta, done and item.done', async () => {
+  const previews = [];
+  const stream = frame({ type: 'response.reasoning_text.delta', item_id: 'rs1', delta: '模拟' }) +
+    frame({ type: 'response.reasoning_text.delta', item_id: 'rs1', delta: '思考' }) +
+    frame({ type: 'response.reasoning_text.done', output_index: 0, item_id: 'rs1', text: '模拟思考' }) +
+    frame({ type: 'response.output_item.done', output_index: 0, item: thoughtItem }) +
+    delta('{"text":"收到"}') + completed;
+  const result = await createChatInteraction({ ...deepSeek, onPreview: part => previews.push(part), fetchImpl: async (_, init) => {
+    assert.deepEqual(JSON.parse(init.body).reasoning, { effort: 'high' });
+    return new Response(stream, { headers });
+  } });
+  assert.deepEqual(previews[0], { text: '', reasoning: '模拟' });
+  assert.deepEqual(previews.at(-1), { text: '收到', reasoning: '模拟思考' });
+  assert.equal(result.reasoning, '模拟思考');
+  assert.equal(result.text, '收到');
+});
+
+test('a terminal summary does not replace visible reasoning text', async () => {
+  const output = [{ type: 'reasoning', summary: [{ type: 'summary_text', text: '摘要' }] }];
+  const stream = frame({ type: 'response.reasoning_text.delta', delta: '模拟思考' }) +
+    delta('{"text":"收到"}') + frame({ type: 'response.completed', response: { output } });
+  const result = await createChatInteraction({ ...config, fetchImpl: async () => new Response(stream, { headers }) });
+  assert.equal(result.reasoning, '模拟思考');
+  assert.equal(result.text, '收到');
+});
+
+test('group reasoning survives final-only Responses events and JSON fallback', async () => {
+  const message = { type: 'message', content: [{ type: 'output_text', text: '{"text":"收到"}' }] };
+  const output = [thoughtItem, message];
+  for (const response of [
+    new Response(frame({ type: 'response.reasoning_text.done', text: '模拟思考' }) + delta('{"text":"收到"}') + completed, { headers }),
+    new Response(frame({ type: 'response.output_item.done', item: thoughtItem }) + delta('{"text":"收到"}') + completed, { headers }),
+    new Response(frame({ type: 'response.completed', response: { output } }), { headers }),
+    Response.json({ output }),
+  ]) {
+    const result = await modelReply(pet, {}, { ...deepSeek, fetchImpl: async () => response });
+    assert.equal(result.reasoning, '模拟思考');
+    assert.equal(result.text, '收到');
+  }
+});
+
+test('DeepSeek Chat Completions honors explicit thinking settings without changing proxy requests', async () => {
+  for (const [baseUrl, effort, expected] of [
+    [deepSeek.baseUrl, 'medium', 'high'], [deepSeek.baseUrl, 'minimal', 'low'],
+    [deepSeek.baseUrl, 'none', 'disabled'], [config.baseUrl, 'high', undefined],
+  ]) {
+    const limits = modelSettings({ apiStyle: 'chat', supportsReasoning: true, reasoningEffort: effort });
+    const result = await createChatInteraction({ ...deepSeek, limits, baseUrl, fetchImpl: async (_, init) => {
+      const body = JSON.parse(init.body);
+      assert.equal(body.thinking?.type, expected === 'disabled' ? 'disabled' : expected && 'enabled');
+      assert.equal(body.reasoning_effort, expected === 'disabled' ? undefined : expected);
+      const chunk = delta => frame({ choices: [{ delta }] });
+      return new Response(chunk({ reasoning_content: '模拟思考' }) + chunk({ content: '{"text":"收到"}' }) +
+        'data: [DONE]\n\n', { headers });
+    } });
+    assert.equal(result.reasoning, '模拟思考');
+    assert.equal(result.text, '收到');
+  }
+});
+
+test('compatible Chat APIs show returned plain text only, without encrypted reasoning metadata', async () => {
+  for (const fields of [
+    { reasoning: '示例' },
+    { reasoning_details: [{ type: 'reasoning.encrypted', data: 'opaque', text: '忽略' },
+      { type: 'reasoning.summary', summary: '示例' }] },
+  ]) {
+    const result = await createChatInteraction({ ...config, limits: modelSettings({ apiStyle: 'chat' }),
+      fetchImpl: async () => Response.json({ choices: [{ message: { ...fields, content: '{"text":"完成"}' } }] }) });
+    assert.equal(result.reasoning, '示例');
+    assert.equal(result.text, '完成');
+  }
+});
+
+test('a leading think block stays out of dialogue and cannot execute draft actions or tools', async () => {
+  const draft = '{"text":"草稿","tool":{"name":"example"},"action":"wave"}';
+  const answer = '{"text":"正文中的 <think> 示例"}';
+  const previews = [];
+  const result = await createChatInteraction({ ...config, onPreview: p => previews.push(p),
+    fetchImpl: async () => new Response(delta('<thi') + delta('nk>' + draft + '</thi') +
+      delta('nk>' + answer) + completed, { headers }) });
+  assert.deepEqual(previews[0], { text: '', reasoning: draft });
+  assert.equal(result.reasoning, draft);
+  assert.equal(result.text, '正文中的 <think> 示例');
+  assert.equal(result.tool, null);
+  assert.equal(result.action, null);
+  await assert.rejects(createChatInteraction({ ...config, fetchImpl: async () =>
+    Response.json({ output_text: '<think>' + draft }) }), /不完整/);
+  const group = await modelReply(pet, {}, { ...config, limits: modelSettings({ apiStyle: 'chat' }),
+    fetchImpl: async () => Response.json({ choices: [{ message: { content: '<think>示例</think>' + answer } }] }) });
+  assert.equal(group.reasoning, '示例');
+  assert.equal(group.text, result.text);
+});
+
 test('reasoning keeps titles on separate lines without breaking deltas inside a word', async () => {
   const part = (item_id, summary_index, delta) => frame({
     type: 'response.reasoning_summary_text.delta', item_id, summary_index, delta,
@@ -93,6 +190,22 @@ test('a provider rejecting optional summaries still receives streaming, reasonin
   assert.deepEqual(requests[1].reasoning, { effort: 'high' });
   assert.equal(requests[1].stream, true);
   assert.equal(requests[1].tools[0].type, 'web_search');
+});
+
+test('Responses commentary cannot appear as a provisional answer or mask the final answer', async () => {
+  const part = (id, phase, text) => ({id, phase, type:'message', content:[{type:'output_text', text}]});
+  const note = part('a', 'commentary', '{"text":"中途说明"}');
+  const answer = part('b', 'final_answer', '{"text":"最终回复"}');
+  const events = [note, answer].flatMap((item, output_index) => [
+    frame({type:'response.output_item.added', output_index, item}),
+    frame({type:'response.output_text.delta', item_id:item.id, output_index, delta:item.content[0].text}),
+  ]);
+  const response = {output: [note, answer], output_text: note.content[0].text + answer.content[0].text};
+  const previews = [];
+  const result = await createChatInteraction({...config, onPreview:p=>previews.push(p.text),
+    fetchImpl: async () => new Response(events.join('') + frame({type:'response.completed', response}), {headers})});
+  assert.deepEqual(previews, ['最终回复']);
+  assert.equal(result.text, '最终回复');
 });
 
 test('Responses takes the final message once and ignores non-message output', async () => {
