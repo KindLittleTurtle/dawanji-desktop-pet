@@ -183,6 +183,7 @@ const previousJumpHashes = new Set([
   'a99fee55ba0f66065d9d9ca9094f8eeaf50610c4feaca629c4a7fd64e7f10fa0',
   'e97830418a0236753753c3720b7a8bf50d375fef0a7450926d8c5e812f014ca1',
   '4760b2ac0851d772296e5aa1a0a2bee775e1415abaabdec8283fa45d86a1ff53', // 1.1.6 / R2
+  '4281c7c818295f3aba65cf1442d411adcd464d0b04af849c7b9f05b165ee5dbd', // 1.2.1–1.2.2 / R3
 ]);
 function upgradeJumpDefaults(target, data) {
   const { essentials, topics, proactiveBrief } = data;

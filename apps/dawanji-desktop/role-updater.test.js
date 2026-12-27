@@ -100,8 +100,8 @@ test('short gestures, everyday chat and group keep each voice distinct',()=>{
   for(const budget of [560,1500,3600]) {
     const a=roleContext(catalog.tiaotiao.profile,'选歌好纠结',budget,[],budget===560);
     const b=roleContext(catalog.yunduo.profile,'选歌好纠结',budget,[],budget===560);
-    assert.match(a,/哦卖噶使.*经常.*吐槽/);
-    assert.doesNotMatch(a,/偶尔故作震惊才|哦买[嘎噶]使/);
+    assert.match(a,/最近几轮用过的口头禅就先歇一歇/);
+    assert.doesNotMatch(a,/哦[卖买][嘎噶]使/);
     assert.match(b,/朵朵.*大小姐/);
     for (const voice of [a,b]) assert.match(voice,/头顶是.*水花/);
     assert.doesNotMatch(b,/哦卖噶使/);
@@ -109,6 +109,44 @@ test('short gestures, everyday chat and group keep each voice distinct',()=>{
   assert.match(roleContext(catalog.yunduo.profile,'我请你吃冰淇淋'),/脆筒/);
   assert.match(roleContext(catalog.tiaotiao.profile,'你和大盘呢'),/轮到它/);
 });
+
+test('跳跳只在相关话题提示口头禅，日常互动和离线台词减少重复', t => {
+  const updater = createUpdater(temp(t));
+  updater.activate(fixture(), local, () => {});
+  for (const pets of [catalog, updater.load(local).catalog]) {
+    const { profile } = pets.tiaotiao;
+    for (const question of ['', '你好', '摸摸头', '拖动', '我有点难过', '今天听什么歌？']) {
+      assert.doesNotMatch(roleContext(profile, question), /哦[卖买][嘎噶]使/);
+    }
+    for (const question of ['猜猜今天发生了什么', '居然是我中奖了！', '好好笑', '你的口头禅是什么？']) {
+      const context = roleContext(profile, question, 1200);
+      assert.equal(context.split('哦卖噶使').length - 1, 1);
+      assert.match(context, /小惊喜.*接梗.*偶尔.*最近几轮说过就先不用/);
+    }
+  }
+  const { lines } = source(catalog).roles.find(role => role.id === 'tiaotiao');
+  assert.doesNotMatch(lines.slice(0, 3).flat().join(''), /哦卖噶使/);
+  assert.ok(lines[3].filter(line => line.includes('哦卖噶使')).length <= lines[3].length / 8);
+});
+
+test('王子鸡是日常称呼，拼好鸡只随混搭装饰的话题出现', t => {
+  const updater = createUpdater(temp(t));
+  updater.activate(fixture(), local, () => {});
+  for (const pets of [catalog, updater.load(local).catalog]) {
+    for (const { profile } of [pets.tiaotiao, pets.yunduo]) {
+      for (const question of ['你们平时怎么叫王子？', '王子鸡有多高？', '王子穿过粉鸡吗？']) {
+        const context = roleContext(profile, question, 1200);
+        assert.match(context, /王子鸡/);
+        assert.doesNotMatch(context, /拼好鸡/);
+      }
+      for (const question of ['王子用不同的鸡的装饰装饰自己', '拼好鸡是谁？']) {
+        assert.match(roleContext(profile, question, 1200), /王子鸡.*不同小鸡的装饰.*拼好鸡/);
+      }
+      assert.doesNotMatch(roleContext(profile, '云朵的裙子怎么混搭？', 1200), /拼好鸡/);
+    }
+  }
+});
+
 test('R1+ changes text, gestures and relationships without fetching images; restart, rollback and failed activation',async t=>{
   const dir=temp(t), index=fixture();
   const role=index.roles.find(r=>r.id==='tiaotiao');

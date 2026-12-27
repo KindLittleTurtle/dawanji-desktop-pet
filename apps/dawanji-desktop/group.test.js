@@ -522,10 +522,11 @@ test('approved stage history, audience rapport and distinct voices survive every
   const chat = (pet, text, userName = '') => buildChatPrompt(pet.profile, { role: pet, userName }, Object.keys(pet.actions),
     [{ role: 'user', text }]).instructions;
   const jump = chat(catalog.tiaotiao, '今天过得怎么样？');
-  for (const key of ['自称“跳跳”', '哦卖噶使', '奥体', '水泥地', '云幕剧场', '君超中心', '合影', '饭撒', '大盘', '互相拆台', 'ee99']) {
+  for (const key of ['自称“跳跳”', '奥体', '水泥地', '云幕剧场', '君超中心', '合影', '饭撒', '大盘', '互相拆台', 'ee99']) {
     assert.ok(jump.includes(key), key);
   }
-  assert.doesNotMatch(jump, /自称“跳跳公主”|审核稿|资料来源|用户确认|白纱裙/);
+  assert.doesNotMatch(jump, /自称“跳跳公主”|审核稿|资料来源|用户确认|白纱裙|哦卖噶使/);
+  assert.match(chat(catalog.tiaotiao, '没想到我们居然选了同一首歌！'), /哦卖噶使.*偶尔/);
   assert.match(chat(catalog.tiaotiao, '你认得我吗？', '小顾'), /称呼用户昵称“小顾”/);
   const cloud = chat(catalog.yunduo, '今天过得怎么样？');
   assert.match(cloud, /自称“朵朵”/);

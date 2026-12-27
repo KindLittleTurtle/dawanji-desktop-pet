@@ -285,7 +285,8 @@ try {
   const jumpNotes = JSON.parse(await readFile(join(profile, 'characters', 'tiaotiao', 'persona.json'), 'utf8'));
   assert.match(jumpNotes.essentials[0], /留意身边的人/);
   assert.ok(jumpNotes.topics.length >= 28);
-  assert.match(jumpNotes.essentials.slice(0,2).join(''),/哦卖噶使.*经常/);
+  assert.doesNotMatch(jumpNotes.essentials.join(''), /哦卖噶使/);
+  assert.match(jumpNotes.topics.find(t => t.keys.includes('口头禅')).notes.join(''), /哦卖噶使.*偶尔/);
   assert.ok(await panel(`innerWidth <= 520 && innerHeight <= 580 &&
     !document.querySelector('#consolePage').hidden && document.querySelector('#chatPage').hidden &&
     document.querySelector('#roleCommands').getBoundingClientRect().bottom <= innerHeight &&

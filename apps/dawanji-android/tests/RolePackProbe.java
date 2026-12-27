@@ -18,7 +18,20 @@ final class RolePackProbe {
         JSONArray roles=index.getJSONArray("roles");
         JSONObject t=roles.getJSONObject(0),y=roles.getJSONObject(1);
         String daily=RolePrompt.build(t,index.getJSONObject("network"),new JSONObject());
-        RolePacks.require(daily.contains("哦卖噶使") && daily.contains("水花") && !daily.contains("偶尔故作"));
+        RolePacks.require(!daily.contains("哦卖噶使") && daily.contains("水花"));
+        JSONObject msg=new JSONObject().put("role","user");
+        JSONObject chat=new JSONObject().put("messages",new JSONArray().put(msg));
+        JSONObject network=index.getJSONObject("network");
+        msg.put("text","没想到我们居然选了同一首歌！");
+        String surprise=RolePrompt.build(t,network,chat);
+        RolePacks.require(surprise.contains("哦卖噶使") && surprise.contains("偶尔"));
+        for(JSONObject role:new JSONObject[]{t,y}) {
+            msg.put("text","王子有多高？");
+            String prince=RolePrompt.build(role,network,chat);
+            RolePacks.require(prince.contains("王子鸡") && !prince.contains("拼好鸡"));
+            msg.put("text","王子鸡用不同的鸡的装饰装饰自己");
+            RolePacks.require(RolePrompt.build(role,network,chat).contains("拼好鸡"));
+        }
         JSONObject q=new JSONObject().put("messages",new JSONArray().put(new JSONObject().put("role","user").put("text","朵朵，毕业那天谁来送别？")));
         String cloud=RolePrompt.build(y,index.getJSONObject("network"),q);
         RolePacks.require(cloud.contains("水花") && cloud.contains("白纱裙") && cloud.contains("四眼") && !cloud.contains("哦卖噶使"));
